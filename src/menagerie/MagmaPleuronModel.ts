@@ -76,8 +76,9 @@ function createBasaltArmorTextures(): {
       const barRow = Math.floor(ny * 12);
       const barHash = (barCol * 37 + barRow * 17) % 11;
       const barCode = inDorsalStrip && barHash < 5 && (ny % 0.2 < 0.14);
-      const edgeSeam = ny < 0.04 || ny > 0.96;
-      const lavaCrack = !inDorsalStrip && (crack < 0.011 || edgeSeam);
+      const edgeSeam = ny < 0.045 || ny > 0.955;
+      const microFissure = crack < 0.0055 && ny > 0.1 && ny < 0.9;
+      const lavaCrack = !inDorsalStrip && (edgeSeam || microFissure);
 
       if (barCode) {
         albedo[i] = 36;
@@ -143,17 +144,52 @@ function createLavaShaderMaterial(initialHeat: number): THREE.ShaderMaterial {
       varying vec2 vUv;
 
       void main() {
-        float flow = vUv.x * 3.0 - uTime * 0.35;
-        float crust = sin(flow * 6.0 + sin(vUv.y * 12.0)) * cos(vUv.y * 14.0 - flow * 3.0);
-        float molten = smoothstep(0.35, -0.35, crust);
-        vec3 darkBasalt = vec3(0.11, 0.08, 0.09);
-        vec3 orangeLava = vec3(1.0, 0.36, 0.05) * (0.4 + uHeat * 1.4);
-        vec3 hotCore = vec3(1.0, 0.82, 0.25) * uHeat * 1.1;
+        float flow = vUv.x * 3.0 - uTime * 0.42;
+        float crust = sin(flow * 6.5 + sin(vUv.y * 14.0)) * cos(vUv.y * 16.0 - flow * 3.2);
+        float vein = sin(flow * 14.0 + vUv.y * 10.0) * 0.5 + 0.5;
+        float molten = smoothstep(0.32, -0.36, crust);
+        vec3 darkBasalt = vec3(0.09, 0.07, 0.08);
+        vec3 orangeLava = vec3(1.0, 0.34, 0.04) * (0.45 + uHeat * 1.45);
+        vec3 hotCore = vec3(1.0, 0.85, 0.28) * uHeat * (0.85 + vein * 0.55);
         vec3 col = mix(darkBasalt, orangeLava, molten);
-        col += hotCore * pow(molten, 3.0);
+        col += hotCore * pow(molten, 2.6);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
+  });
+}
+
+function createHeatShimmerMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uHeat: { value: 0.35 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uHeat;
+      varying vec2 vUv;
+      void main() {
+        float ex = smoothstep(0.0, 0.3, vUv.x) * smoothstep(1.0, 0.7, vUv.x);
+        float ey = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.65, vUv.y);
+        float w = sin(vUv.y * 12.0 - uTime * 2.2 + sin(vUv.x * 8.0)) * 0.5 + 0.5;
+        float alpha = ex * ey * (0.1 + w * 0.24) * (0.4 + uHeat * 0.85);
+        if (alpha < 0.01) discard;
+        vec3 col = mix(vec3(0.95, 0.32, 0.05), vec3(1.0, 0.72, 0.22), w);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
   });
 }
 
@@ -354,6 +390,15 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
     }),
   );
 
+  const cyanBarcodeMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x4ae8ff,
+      emissive: 0x1ad2ff,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    }),
+  );
+
   const rockBedMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x181c23,
@@ -444,12 +489,42 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
     mandibles.push({ mesh: inner, side, inner: true });
   }
 
-  // 3. 22 Sculpted curved beveled basalt carapace arch segments + molten bellows
+  // Articulated frontal sensory antennae & rear tail-cerci pincers
+  const antennaGeo = track(new THREE.ConeGeometry(0.032, 0.88, 5));
+  antennaGeo.rotateX(Math.PI * 0.5);
+  antennaGeo.translate(0, 0, 0.44);
+  const antennae: { mesh: THREE.Mesh; side: number }[] = [];
+  for (const side of [-1, 1]) {
+    const ant = new THREE.Mesh(antennaGeo, basaltLegMat);
+    ant.position.set(side * 0.26, 0.14, 0.55);
+    ant.rotation.y = side * 0.35;
+    headGroup.add(ant);
+    antennae.push({ mesh: ant, side });
+  }
+
+  const cercusGeo = track(new THREE.ConeGeometry(0.055, 1.05, 5));
+  cercusGeo.rotateX(-Math.PI * 0.5);
+  cercusGeo.translate(0, 0, -0.52);
+  const cerci: { mesh: THREE.Mesh; side: number }[] = [];
+  for (const side of [-1, 1]) {
+    const cer = new THREE.Mesh(cercusGeo, basaltLegMat);
+    cer.name = `magma-tail-cercus-${side < 0 ? 'left' : 'right'}`;
+    anatomyGroup.add(cer);
+    cerci.push({ mesh: cer, side });
+  }
+
+  // 3. 22 Sculpted curved beveled basalt carapace arch segments + 66 3D cyan barcode bars + molten bellows
   const archGeo = track(buildCarapaceArchGeometry());
   const carapaceInst = new THREE.InstancedMesh(archGeo, basaltArmorMat, SEGMENT_COUNT);
   carapaceInst.name = 'magma-carapace-segments';
   carapaceInst.frustumCulled = false;
   anatomyGroup.add(carapaceInst);
+
+  const barcodeGeo = track(new THREE.BoxGeometry(0.065, 0.035, 0.32));
+  const barcodeInst = new THREE.InstancedMesh(barcodeGeo, cyanBarcodeMat, SEGMENT_COUNT * 3);
+  barcodeInst.name = 'magma-dorsal-barcodes';
+  barcodeInst.frustumCulled = false;
+  anatomyGroup.add(barcodeInst);
 
   const coreGeo = track(new THREE.SphereGeometry(0.34, 10, 8));
   const coreInst = new THREE.InstancedMesh(coreGeo, magmaCoreMat, SEGMENT_COUNT);
@@ -457,8 +532,13 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
   coreInst.frustumCulled = false;
   anatomyGroup.add(coreInst);
 
-  // 4. 44 Muscular 3-part scythe centipede legs
+  // 4. 44 Muscular 3-part scythe centipede legs + armored coxa shoulder bosses
   const totalLegs = SEGMENT_COUNT * 2;
+  const coxaGeo = track(new THREE.DodecahedronGeometry(0.11, 0));
+  const coxaInst = new THREE.InstancedMesh(coxaGeo, basaltLegMat, totalLegs);
+  coxaInst.name = 'magma-leg-coxae';
+  coxaInst.frustumCulled = false;
+
   const femurGeo = track(buildScytheFemurGeometry());
   const femurInst = new THREE.InstancedMesh(femurGeo, basaltLegMat, totalLegs);
   femurInst.name = 'magma-leg-femurs';
@@ -473,7 +553,7 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
   const jointInst = new THREE.InstancedMesh(jointGeo, magmaCoreMat, totalLegs);
   jointInst.name = 'magma-leg-joints';
   jointInst.frustumCulled = false;
-  anatomyGroup.add(femurInst, clawInst, jointInst);
+  anatomyGroup.add(coxaInst, femurInst, clawInst, jointInst);
 
   // 5. LCG-randomized soft glowing volcanic embers
   const emberPositions = new Float32Array(EMBER_COUNT * 3);
@@ -512,6 +592,16 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
   embers.name = 'magma-embers';
   effectsGroup.add(embers);
 
+  const shimmerMat = track(createHeatShimmerMaterial());
+  const shimmerGeo = track(new THREE.PlaneGeometry(3.4, 1.8));
+  for (let s = 0; s < 3; s++) {
+    const sh = new THREE.Mesh(shimmerGeo, shimmerMat);
+    sh.position.set((s - 1) * 1.1, 0.1, (s % 2 === 0 ? -0.4 : 0.4));
+    sh.rotation.y = s * 0.65;
+    sh.name = `magma-heat-shimmer-${s}`;
+    effectsGroup.add(sh);
+  }
+
   const update = (_dt: number, state: MagmaPleuronAnimationState): void => {
     const t = state.elapsed;
     const motion = state.reducedMotion ? 0.14 : 1.0;
@@ -520,6 +610,9 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
     basaltArmorMat.emissiveIntensity = 0.68 + state.thermalPulse * 0.85;
     magmaCoreMat.emissiveIntensity = 0.95 + state.thermalPulse * 1.15 + Math.sin(t * 2.2) * 0.14;
     eyeMat.emissiveIntensity = state.refusing ? 0.55 : 1.25 + state.thermalPulse * 0.65;
+    cyanBarcodeMat.emissiveIntensity = 1.1 + Math.sin(t * 3.2 * motion) * 0.35 + state.thermalPulse * 0.5;
+    shimmerMat.uniforms.uTime.value = t * motion;
+    shimmerMat.uniforms.uHeat.value = 0.3 + state.thermalPulse * 0.8;
 
     for (let c = 0; c < CHANNEL_COUNT; c++) {
       const heat = state.channelHeat[c] ?? 0.12;
@@ -543,12 +636,17 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
     evalSpine(0, _vA);
     evalSpine(1, _vB);
     const headYaw = Math.atan2(_vA.x - _vB.x, _vA.z - _vB.z) + (state.refusing ? 0.42 : 0);
-    headGroup.position.set(_vA.x + Math.sin(headYaw) * 0.48, _vA.y + 0.14, _vA.z + Math.cos(headYaw) * 0.48);
-    headGroup.rotation.set(0.14 + Math.sin(t * 1.3 * motion) * 0.09, headYaw, 0);
+    const rearUp = state.thermalPulse * 0.24 - (state.refusing ? 0.15 : 0);
+    headGroup.position.set(_vA.x + Math.sin(headYaw) * 0.48, _vA.y + 0.14 + rearUp, _vA.z + Math.cos(headYaw) * 0.48);
+    headGroup.rotation.set(0.14 + Math.sin(t * 1.3 * motion) * 0.09 - rearUp * 0.8, headYaw, 0);
 
     const chomp = 0.24 + Math.sin(t * 2.8 * motion) * 0.2 + state.thermalPulse * 0.18;
     for (const m of mandibles) {
       m.mesh.rotation.y = m.side * (m.inner ? chomp * 0.75 : chomp);
+    }
+    for (const ant of antennae) {
+      ant.mesh.rotation.y = ant.side * (0.35 + Math.sin(t * 2.1 * motion + ant.side) * 0.18);
+      ant.mesh.rotation.x = Math.cos(t * 1.7 * motion) * 0.12;
     }
 
     for (let i = 0; i < SEGMENT_COUNT; i++) {
@@ -564,6 +662,15 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
       _dummy.updateMatrix();
       carapaceInst.setMatrixAt(i, _dummy.matrix);
 
+      for (let b = 0; b < 3; b++) {
+        const bOff = (b - 1) * 0.13 * taper;
+        _dummy.position.set(_vA.x + Math.cos(yaw) * bOff, _vA.y + 0.44 * taper, _vA.z - Math.sin(yaw) * bOff);
+        _dummy.rotation.set(0.08 * Math.cos(u * Math.PI), yaw, 0);
+        _dummy.scale.set(taper * 0.9, taper * 0.9, (1.0 - u * 0.35) * 0.85);
+        _dummy.updateMatrix();
+        barcodeInst.setMatrixAt(i * 3 + b, _dummy.matrix);
+      }
+
       _dummy.position.set(_vA.x, _vA.y - 0.06, _vA.z - 0.12);
       _dummy.scale.setScalar(taper * 0.82);
       _dummy.updateMatrix();
@@ -578,6 +685,12 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
         const hipX = _vA.x + side * (0.62 * taper);
         const hipY = _vA.y - 0.1;
         const hipZ = _vA.z + stride * 0.16;
+
+        _dummy.position.set(hipX, hipY, hipZ);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.setScalar(taper);
+        _dummy.updateMatrix();
+        coxaInst.setMatrixAt(legIdx, _dummy.matrix);
 
         const femurTiltZ = side * (0.92 + lift * 0.32);
         _dummy.position.set(hipX, hipY, hipZ);
@@ -604,10 +717,20 @@ export function createMagmaPleuronModel(): MagmaPleuronModelInstance {
       }
     }
     carapaceInst.instanceMatrix.needsUpdate = true;
+    barcodeInst.instanceMatrix.needsUpdate = true;
     coreInst.instanceMatrix.needsUpdate = true;
+    coxaInst.instanceMatrix.needsUpdate = true;
     femurInst.instanceMatrix.needsUpdate = true;
     jointInst.instanceMatrix.needsUpdate = true;
     clawInst.instanceMatrix.needsUpdate = true;
+
+    evalSpine(SEGMENT_COUNT - 1, _vA);
+    evalSpine(SEGMENT_COUNT - 2, _vB);
+    const tailYaw = Math.atan2(_vB.x - _vA.x, _vB.z - _vA.z);
+    for (const c of cerci) {
+      c.mesh.position.set(_vA.x + c.side * 0.14, _vA.y, _vA.z - 0.1);
+      c.mesh.rotation.set(0.12, tailYaw + c.side * (0.38 + Math.sin(t * 1.9 * motion) * 0.12), 0);
+    }
 
     if (state.effectsEnabled) {
       const count = state.qualityTier === 'low' ? 80 : EMBER_COUNT;

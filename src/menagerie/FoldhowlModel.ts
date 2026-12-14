@@ -118,6 +118,45 @@ function createStaticFurTexture(): THREE.DataTexture {
   return tex;
 }
 
+function createStaticFurShaderMaterial(staticTex: THREE.DataTexture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uStaticMap: { value: staticTex },
+      uGlitch: { value: 0.65 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalW = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform sampler2D uStaticMap;
+      uniform float uGlitch;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        float scanJitter = sin(vUv.y * 42.0 + uTime * 9.0) * 0.018 * uGlitch;
+        vec2 suv = fract(vUv * vec2(2.2, 2.2) + vec2(uTime * 0.42 + scanJitter, uTime * 1.15));
+        vec3 texCol = texture2D(uStaticMap, suv).rgb;
+        float fresnel = pow(1.0 - max(0.0, abs(dot(normalize(vNormalW), normalize(vViewDir)))), 2.4);
+        vec3 cyanRim = vec3(0.22, 0.88, 1.0) * fresnel * (0.55 + uGlitch * 0.6);
+        vec3 lit = texCol * (0.72 + 0.28 * max(0.0, vNormalW.y)) + cyanRim;
+        gl_FragColor = vec4(lit, 1.0);
+      }
+    `,
+  });
+}
+
 /**
  * Multi-station lofted canine body geometry (no spheres or flat barrels).
  */
@@ -185,14 +224,7 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
   const softGlowTex = track(createSoftGlowTexture());
   const staticTex = track(createStaticFurTexture());
 
-  const furMat = track(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: staticTex,
-      roughness: 0.72,
-      metalness: 0.16,
-    }),
-  );
+  const furMat = track(createStaticFurShaderMaterial(staticTex));
 
   const darkCoreMat = track(
     new THREE.MeshStandardMaterial({
@@ -356,18 +388,24 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
   );
   sectorB.add(new THREE.Mesh(aftBodyGeo, furMat));
 
-  const tailSegs: THREE.Mesh[] = [];
-  const tailGeo = track(new THREE.ConeGeometry(0.14, 0.38, 6));
+  // Chained 7-bone articulated tail rig
+  const tailJoints: THREE.Group[] = [];
+  const tailGeo = track(new THREE.ConeGeometry(0.14, 0.36, 6));
   tailGeo.rotateZ(Math.PI * 0.5);
+  tailGeo.translate(-0.14, 0, 0);
+  let tailParent: THREE.Object3D = sectorB;
   for (let i = 0; i < 7; i++) {
+    const joint = new THREE.Group();
+    joint.position.set(i === 0 ? -1.16 : -0.17, i === 0 ? 0.06 : -0.02, 0);
     const seg = new THREE.Mesh(tailGeo, furMat);
-    seg.position.set(-1.18 - i * 0.17, 0.04 - i * 0.06, 0);
-    seg.scale.setScalar(1.0 - i * 0.1);
-    sectorB.add(seg);
-    tailSegs.push(seg);
+    seg.scale.setScalar(1.0 - i * 0.095);
+    joint.add(seg);
+    tailParent.add(joint);
+    tailJoints.push(joint);
+    tailParent = joint;
   }
 
-  // 3. 4 Long Athletic Angulated Canine Legs (muscular upper -> angled hock -> slender pastern -> paw)
+  // 3. 4 Long Athletic Digitigrade Canine Legs (muscular upper -> angled hock/elbow -> pastern -> paw)
   const upperLegGeo = track(new THREE.CylinderGeometry(0.14, 0.085, 0.62, 7));
   upperLegGeo.translate(0, -0.31, 0);
   const midLegGeo = track(new THREE.CylinderGeometry(0.075, 0.048, 0.54, 6));
@@ -377,6 +415,7 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
   const legs: {
     hip: THREE.Group;
     knee: THREE.Group;
+    ankle: THREE.Group;
     fore: boolean;
     side: number;
   }[] = [];
@@ -392,12 +431,15 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
     const knee = new THREE.Group();
     knee.position.set(0, -0.58, 0);
     const mid = new THREE.Mesh(midLegGeo, darkCoreMat);
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -0.52, 0);
     const paw = new THREE.Mesh(pawGeo, furMat);
-    paw.position.set(0.05, -0.52, 0);
-    knee.add(mid, paw);
+    paw.position.set(0.05, 0, 0);
+    ankle.add(paw);
+    knee.add(mid, ankle);
     hip.add(upper, knee);
     (fore ? sectorA : sectorB).add(hip);
-    legs.push({ hip, knee, fore, side });
+    legs.push({ hip, knee, ankle, fore, side });
   }
 
   // 4. Tightly hugging cyan & magenta horizontal glitch-shear strips (`foldhowl-effects`)
@@ -413,8 +455,12 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
 
   const echoGroup = new THREE.Group();
   echoGroup.name = 'foldhowl-phase-echo';
-  const echoBody = new THREE.Mesh(foreBodyGeo, echoWireMat);
-  echoGroup.add(echoBody);
+  const echoFore = new THREE.Mesh(foreBodyGeo, echoWireMat);
+  const echoAft = new THREE.Mesh(aftBodyGeo, echoWireMat);
+  const echoSkull = new THREE.Mesh(skullGeo, echoWireMat);
+  echoSkull.position.set(1.26, 0.86, 0);
+  echoSkull.scale.setScalar(1.18);
+  echoGroup.add(echoFore, echoAft, echoSkull);
   effectsGroup.add(echoGroup);
 
   const portalFrameGroup = new THREE.Group();
@@ -464,8 +510,8 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
     const motion = state.reducedMotion ? 0.12 : 1.0;
 
     effectsGroup.visible = state.effectsEnabled;
-    staticTex.offset.y = (t * 0.85 * motion) % 1;
-    staticTex.offset.x = (t * 0.35 * motion) % 1;
+    furMat.uniforms.uTime.value = t * motion;
+    furMat.uniforms.uGlitch.value = state.refusing ? 0.2 : state.distortionLevel;
 
     const view = computeFoldhowlViewState(
       state.observerAzimuth,
@@ -494,15 +540,17 @@ export function createFoldhowlModel(): FoldhowlModelInstance {
     );
     jaw.rotation.z = -0.06 - Math.max(0, Math.sin(t * 1.55 * motion)) * 0.22 - howl * 0.14;
 
-    for (let i = 0; i < tailSegs.length; i++) {
-      tailSegs[i].rotation.y = Math.sin(t * 2.1 * motion - i * 0.55) * 0.24;
+    for (let i = 0; i < tailJoints.length; i++) {
+      tailJoints[i].rotation.y = Math.sin(t * 2.2 * motion - i * 0.55) * 0.16;
+      tailJoints[i].rotation.z = Math.cos(t * 1.6 * motion - i * 0.45) * 0.05;
     }
 
     for (let i = 0; i < legs.length; i++) {
       const l = legs[i];
       const phase = t * 1.95 * motion + (l.fore ? 0 : Math.PI) + (l.side > 0 ? 0.65 : 0);
-      l.hip.rotation.z = Math.sin(phase) * 0.24 + (l.fore ? 0.1 : -0.16);
-      l.knee.rotation.z = -Math.abs(Math.sin(phase)) * 0.26 + (l.fore ? -0.14 : 0.22);
+      l.hip.rotation.z = Math.sin(phase) * 0.24 + (l.fore ? 0.12 : -0.22);
+      l.knee.rotation.z = -Math.abs(Math.sin(phase)) * 0.26 + (l.fore ? -0.16 : 0.36);
+      l.ankle.rotation.z = -(l.hip.rotation.z + l.knee.rotation.z) * 0.8;
     }
 
     if (state.effectsEnabled) {

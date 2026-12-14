@@ -172,16 +172,18 @@ function sampleLyriborisSpine(
   out: THREE.Vector3,
 ): THREE.Vector3 {
   const motion = reducedMotion ? 0.14 : 1.0;
-  const freq = (1.6 + pitch * 1.4) * motion;
-  const amp = (0.48 + resonance * 0.34) * (reducedMotion ? 0.35 : 1.0);
+  const freq = (1.6 + pitch * 1.45) * motion;
+  const amp = (0.48 + resonance * 0.36) * (reducedMotion ? 0.35 : 1.0);
+  const overtone = Math.sin(u * Math.PI * (4.0 + Math.round(pitch * 3.0))) * Math.sin(t * 2.4 * motion) * 0.14 * resonance * (reducedMotion ? 0.25 : 1.0);
   const x = -4.2 + u * 8.4;
   const y =
     Math.sin(u * Math.PI * 2.5 - t * freq) * amp +
     Math.cos(u * Math.PI * 1.2 + t * 0.55 * motion) * 0.28 +
-    (refusing ? -0.45 * (1 - u) : 0);
+    overtone +
+    (refusing ? -0.48 * (1 - u) : 0);
   const z =
     Math.cos(u * Math.PI * 2.1 - t * freq * 0.8) * (0.85 + resonance * 0.35) * (reducedMotion ? 0.45 : 1.0) +
-    (refusing ? -0.65 * (1 - u) : 0);
+    (refusing ? -0.68 * (1 - u) : 0);
   return out.set(x, y, z);
 }
 
@@ -347,22 +349,41 @@ export function createLyriborisModel(): LyriborisModelInstance {
   prowConeGeo.scale(1.0, 0.52, 1.35);
   prowGroup.add(new THREE.Mesh(prowConeGeo, metalForkMat));
 
-  const portGeo = track(new THREE.TorusGeometry(0.1, 0.024, 8, 18));
-  const whiskerGeo = track(new THREE.CylinderGeometry(0.008, 0.02, 0.85, 5));
+  const portGeo = track(new THREE.TorusGeometry(0.11, 0.026, 8, 18));
+  const dishGeo = track(new THREE.ConeGeometry(0.18, 0.12, 12, 1, true));
+  dishGeo.rotateZ(-Math.PI * 0.5);
+  const whiskerGeo = track(new THREE.CylinderGeometry(0.008, 0.02, 0.92, 5));
   whiskerGeo.rotateZ(-Math.PI * 0.5);
+  const prowDishes: { mesh: THREE.Mesh; side: number }[] = [];
+  const prowWhiskers: { mesh: THREE.Mesh; side: number; idx: number }[] = [];
   for (const side of [-1, 1]) {
     const port = new THREE.Mesh(portGeo, apertureMat);
-    port.position.set(0.06, 0.02, side * 0.23);
+    port.position.set(0.06, 0.02, side * 0.24);
     port.rotation.y = Math.PI * 0.5;
     prowGroup.add(port);
 
-    const whisker = new THREE.Mesh(whiskerGeo, metalForkMat);
-    whisker.position.set(-0.22, 0.14, side * 0.2);
-    whisker.rotation.set(0, side * 0.32, 0.16);
-    prowGroup.add(whisker);
+    const dish = new THREE.Mesh(dishGeo, metalForkMat);
+    dish.position.set(0.02, 0.14, side * 0.28);
+    dish.rotation.y = side * 0.45;
+    prowGroup.add(dish);
+    prowDishes.push({ mesh: dish, side });
+
+    for (let wIdx = 0; wIdx < 3; wIdx++) {
+      const whisker = new THREE.Mesh(whiskerGeo, metalForkMat);
+      whisker.position.set(-0.22 - wIdx * 0.05, 0.12 + wIdx * 0.05, side * (0.18 + wIdx * 0.04));
+      whisker.rotation.set(0, side * (0.28 + wIdx * 0.12), 0.14 + wIdx * 0.08);
+      prowGroup.add(whisker);
+      prowWhiskers.push({ mesh: whisker, side, idx: wIdx });
+    }
   }
 
-  // 2. 4 Distinct dorsal acoustic arrays (2-prong forks, 3-prong forks, dipole loops, spires)
+  // 2. Stepped dorsal mechanical socket housings + 4 acoustic resonator arrays + forked tail finial
+  const socketGeo = track(new THREE.BoxGeometry(0.28, 0.14, 0.24));
+  const SOCKET_COUNT = 28;
+  const socketInst = new THREE.InstancedMesh(socketGeo, metalForkMat, SOCKET_COUNT);
+  socketInst.name = 'lyriboris-dorsal-sockets';
+  socketInst.frustumCulled = false;
+
   const fork2Inst = new THREE.InstancedMesh(track(buildTuningFork2Geometry()), metalForkMat, FORK2_COUNT);
   fork2Inst.name = 'lyriboris-tuning-forks';
   fork2Inst.frustumCulled = false;
@@ -382,7 +403,11 @@ export function createLyriborisModel(): LyriborisModelInstance {
   const spireInst = new THREE.InstancedMesh(spireGeo, metalForkMat, SPIRE_COUNT);
   spireInst.name = 'lyriboris-harmonic-spires';
   spireInst.frustumCulled = false;
-  anatomyGroup.add(fork2Inst, fork3Inst, loopInst, spireInst);
+
+  const tailFinial = new THREE.Mesh(track(buildTuningFork2Geometry()), metalForkMat);
+  tailFinial.name = 'lyriboris-tail-finial';
+  tailFinial.scale.setScalar(0.58);
+  anatomyGroup.add(socketInst, fork2Inst, fork3Inst, loopInst, spireInst, tailFinial);
 
   // 3. 18 Concentric multi-ring orbital resonance halos + 2 GLSL feathered mist ribbons
   const ringMat = track(
@@ -403,16 +428,37 @@ export function createLyriborisModel(): LyriborisModelInstance {
     rings.push({ mesh: ring, uOffset: i / RING_COUNT, baseScale: 0.72 + (i % 4) * 0.35 });
   }
 
+  // 2 Live dynamically spine-tracking GLSL mist ribbons
   const mistMat = track(createMistRibbonShaderMaterial());
+  const MIST_SEGS = 48;
+  const mistRibbons: { side: number; posAttr: THREE.BufferAttribute }[] = [];
   for (const side of [-1, 1]) {
-    const pts: THREE.Vector3[] = [];
-    for (let k = 0; k <= 24; k++) {
-      const f = k / 24;
-      pts.push(new THREE.Vector3(-4.2 + f * 8.4, Math.sin(f * Math.PI * 2.5) * 0.48, side * 0.52));
+    const mPos = new Float32Array((MIST_SEGS + 1) * 2 * 3);
+    const mUv = new Float32Array((MIST_SEGS + 1) * 2 * 2);
+    const mIdx: number[] = [];
+    for (let k = 0; k <= MIST_SEGS; k++) {
+      const f = k / MIST_SEGS;
+      mUv[k * 4] = 0;
+      mUv[k * 4 + 1] = f;
+      mUv[k * 4 + 2] = 1;
+      mUv[k * 4 + 3] = f;
+      if (k < MIST_SEGS) {
+        const a = k * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        mIdx.push(a, c, b, b, c, d);
+      }
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const tube = track(new THREE.TubeGeometry(curve, 64, 0.14, 6, false));
-    effectsGroup.add(new THREE.Mesh(tube, mistMat));
+    const mGeo = track(new THREE.BufferGeometry());
+    const posAttr = new THREE.BufferAttribute(mPos, 3);
+    mGeo.setAttribute('position', posAttr);
+    mGeo.setAttribute('uv', new THREE.BufferAttribute(mUv, 2));
+    mGeo.setIndex(mIdx);
+    const mMesh = new THREE.Mesh(mGeo, mistMat);
+    mMesh.frustumCulled = false;
+    effectsGroup.add(mMesh);
+    mistRibbons.push({ side, posAttr });
   }
 
   // Soft radial harmonic dust motes
@@ -546,13 +592,42 @@ export function createLyriborisModel(): LyriborisModelInstance {
     prowGroup.position.copy(_p);
     _tangent.subVectors(_pNext, _p).normalize();
     prowGroup.rotation.set(0, -Math.atan2(_tangent.z, _tangent.x), Math.asin(Math.max(-0.8, Math.min(0.8, _tangent.y))));
+    for (const d of prowDishes) {
+      d.mesh.rotation.y = d.side * (0.42 + Math.sin(t * 1.8 * motion) * 0.16 + state.resonanceIntensity * 0.2);
+    }
+    for (const w of prowWhiskers) {
+      w.mesh.rotation.z = 0.14 + w.idx * 0.08 + Math.sin(t * (4.2 + state.pitchNormalized * 4.0) * motion + w.idx) * (0.06 + state.resonanceIntensity * 0.12);
+    }
 
+    placeDorsalArray(socketInst, SOCKET_COUNT, 0.15, 0.96, t, motion, state);
     placeDorsalArray(fork2Inst, FORK2_COUNT, 0.0, 1.24, t, motion, state);
     placeDorsalArray(fork3Inst, FORK3_COUNT, 0.35, 1.22, t, motion, state);
     placeDorsalArray(loopInst, LOOP_AERIAL_COUNT, 0.65, 1.18, t, motion, state);
     placeDorsalArray(spireInst, SPIRE_COUNT, 0.5, 0.96, t, motion, state);
 
+    sampleLyriborisSpine(1.0, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
+    sampleLyriborisSpine(0.985, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _pNext);
+    _tangent.subVectors(_p, _pNext).normalize();
+    tailFinial.position.copy(_p);
+    tailFinial.quaternion.setFromUnitVectors(_up, _tangent);
+
     if (state.effectsEnabled) {
+      for (const mr of mistRibbons) {
+        const arr = mr.posAttr.array as Float32Array;
+        for (let k = 0; k <= MIST_SEGS; k++) {
+          const u = k / MIST_SEGS;
+          sampleLyriborisSpine(u, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
+          const halfW = (0.34 + Math.sin(u * Math.PI) * 0.28) * (0.85 + state.resonanceIntensity * 0.45);
+          const drift = Math.sin(t * 1.5 * motion - u * 5.0 + mr.side) * 0.22;
+          arr[k * 6] = _p.x;
+          arr[k * 6 + 1] = _p.y - halfW * 0.5;
+          arr[k * 6 + 2] = _p.z + mr.side * 0.58 + drift;
+          arr[k * 6 + 3] = _p.x;
+          arr[k * 6 + 4] = _p.y + halfW * 0.5;
+          arr[k * 6 + 5] = _p.z + mr.side * 0.58 + drift;
+        }
+        mr.posAttr.needsUpdate = true;
+      }
       for (let i = 0; i < RING_COUNT; i++) {
         const r = rings[i];
         const u = (r.uOffset + t * (0.08 + state.resonanceIntensity * 0.14) * motion) % 1;

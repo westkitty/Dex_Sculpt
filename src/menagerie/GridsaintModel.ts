@@ -215,9 +215,11 @@ export function createGridsaintModel(): GridsaintModelInstance {
   crownSpire.position.set(0, 0.62, 0);
   headGroup.add(crownSpire);
 
-  const armGroup = new THREE.Group();
-  armGroup.position.y = 0.76;
-  entityGroup.add(armGroup);
+  const leftArmRig = new THREE.Group();
+  leftArmRig.position.set(-0.34, 0.76, 0);
+  const rightArmRig = new THREE.Group();
+  rightArmRig.position.set(0.34, 0.76, 0);
+  entityGroup.add(leftArmRig, rightArmRig);
 
   const pauldronGeo = track(new THREE.ConeGeometry(0.22, 0.45, 6));
   pauldronGeo.rotateZ(-Math.PI * 0.5);
@@ -227,26 +229,40 @@ export function createGridsaintModel(): GridsaintModelInstance {
   fingerGeo.rotateZ(-Math.PI * 0.5);
   const fingers: { mesh: THREE.Mesh; side: number; idx: number }[] = [];
 
-  for (const side of [-1, 1]) {
+  for (const [side, rig] of [
+    [-1, leftArmRig],
+    [1, rightArmRig],
+  ] as const) {
     const pld = new THREE.Mesh(pauldronGeo, porcelainMat);
-    pld.position.set(side * 0.36, 0.06, 0);
+    pld.position.set(side * 0.04, 0.06, 0);
     pld.scale.set(side, 1, 1);
-    armGroup.add(pld);
+    rig.add(pld);
 
     const arm = new THREE.Mesh(armGeo, porcelainMat);
-    arm.position.set(side * 0.96, 0, 0);
+    arm.position.set(side * 0.64, 0, 0);
     arm.scale.set(side, 1, 1);
-    armGroup.add(arm);
+    rig.add(arm);
 
     for (let f = -2; f <= 2; f++) {
       const finger = new THREE.Mesh(fingerGeo, darkCoreMat);
-      finger.position.set(side * 1.78, f * 0.036, Math.abs(f) * 0.02);
+      finger.position.set(side * 1.46, f * 0.036, Math.abs(f) * 0.02);
       finger.rotation.z = side * f * 0.12;
       finger.scale.set(side, 1, 1);
-      armGroup.add(finger);
+      rig.add(finger);
       fingers.push({ mesh: finger, side, idx: f });
     }
   }
+
+  // Pulsing spinal distribution filament
+  const filamentCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -1.65, 0.07),
+    new THREE.Vector3(0, -0.5, 0.16),
+    new THREE.Vector3(0, 0.65, 0.24),
+    new THREE.Vector3(0, 1.32, 0.16),
+  ]);
+  const spinalFilament = new THREE.Mesh(track(new THREE.TubeGeometry(filamentCurve, 20, 0.024, 6, false)), insulatorMat);
+  spinalFilament.name = 'gridsaint-spinal-filament';
+  entityGroup.add(spinalFilament);
 
   // 6 Multi-layered astrolabe glass-insulator halo assemblies
   const ringSpecs = [
@@ -299,10 +315,13 @@ export function createGridsaintModel(): GridsaintModelInstance {
 
   const districtBuildingMats: THREE.MeshStandardMaterial[] = [];
   const districtConduitMats: THREE.MeshStandardMaterial[] = [];
+  const districtSparkRings: THREE.Mesh[] = [];
   const districtCenters: THREE.Vector3[] = [];
   const bldgGeo = track(new THREE.BoxGeometry(1, 1, 1));
   const spireGeo = track(new THREE.ConeGeometry(0.18, 0.48, 4));
   const conduitGeo = track(new THREE.BoxGeometry(0.07, 0.024, 1.9));
+  const sparkRingGeo = track(new THREE.TorusGeometry(0.24, 0.018, 6, 18));
+  sparkRingGeo.rotateX(Math.PI * 0.5);
 
   for (let d = 0; d < DISTRICT_COUNT; d++) {
     const angle = (d / DISTRICT_COUNT) * Math.PI * 2;
@@ -359,6 +378,11 @@ export function createGridsaintModel(): GridsaintModelInstance {
     const towerCap = new THREE.Mesh(spireGeo, bMat);
     towerCap.position.set(cx, 0.94, cz);
     cityGroup.add(towerCap);
+
+    const sparkRing = new THREE.Mesh(sparkRingGeo, insulatorMat);
+    sparkRing.position.set(cx, 1.02, cz);
+    cityGroup.add(sparkRing);
+    districtSparkRings.push(sparkRing);
   }
 
   // Double-layered branching high-voltage lightning bolts (visible toggle, zero -99 coords!)
@@ -399,7 +423,9 @@ export function createGridsaintModel(): GridsaintModelInstance {
     effectsGroup.visible = state.effectsEnabled;
     entityGroup.position.y = 0.65 + Math.sin(t * 1.15 * motion) * 0.14;
     entityGroup.rotation.y = state.refusing ? 0.72 : Math.sin(t * 0.35 * motion) * 0.16;
-    armGroup.rotation.z = Math.sin(t * 0.9 * motion) * 0.06;
+    const armDrop = state.refusing ? -0.34 : 0;
+    leftArmRig.rotation.z = armDrop + Math.sin(t * 1.05 * motion) * 0.11;
+    rightArmRig.rotation.z = -armDrop - Math.cos(t * 0.95 * motion) * 0.11;
     headGroup.rotation.x = Math.sin(t * 0.8 * motion) * 0.08 + (state.refusing ? -0.18 : 0.08);
 
     for (const fg of fingers) {
@@ -431,30 +457,35 @@ export function createGridsaintModel(): GridsaintModelInstance {
       const active = state.effectsEnabled && lit && !state.refusing && state.supplyLevel > 0.05;
       bolt.coreLine.visible = active;
       bolt.forkLine.visible = active;
+      districtSparkRings[d].visible = active;
+      if (active) {
+        const pulseS = 0.85 + Math.sin(t * 14.0 * motion + d) * 0.3;
+        districtSparkRings[d].scale.setScalar(pulseS);
+      }
 
       if (active) {
         const handX = (d % 2 === 0 ? -1 : 1) * (1.42 + (d % 3) * 0.14);
         const handY = entityGroup.position.y + 0.74;
         const target = districtCenters[d];
+        const frameSeed = Math.floor(t * 15 * motion) + d * 31;
 
         for (let k = 0; k <= BOLT_SEGMENTS; k++) {
           const f = k / BOLT_SEGMENTS;
           const env = Math.sin(f * Math.PI);
-          const jagX =
-            (Math.sin(t * 26.0 * motion + k * 3.1 + d * 1.7) * 0.18 +
-              Math.sin(t * 43.0 * motion + k * 6.7 - d) * 0.09) *
-            env;
-          const jagZ =
-            (Math.cos(t * 23.0 * motion + k * 3.5 - d * 1.3) * 0.18 +
-              Math.cos(t * 39.0 * motion + k * 7.1 + d) * 0.09) *
-            env;
+          // Deterministic fractal crooked plasma jitter
+          const h1 = Math.sin(frameSeed * 12.9898 + k * 78.233) * 43758.5453;
+          const r1 = (h1 - Math.floor(h1)) * 2 - 1;
+          const h2 = Math.sin(frameSeed * 39.346 + k * 19.13) * 24634.6345;
+          const r2 = (h2 - Math.floor(h2)) * 2 - 1;
+          const jagX = r1 * 0.24 * env;
+          const jagZ = r2 * 0.24 * env;
           bolt.coreArr[k * 3] = handX + (target.x - handX) * f + jagX;
           bolt.coreArr[k * 3 + 1] = handY + (target.y - handY) * f;
           bolt.coreArr[k * 3 + 2] = target.z * f + jagZ;
 
           const forkBias = f > 0.35 ? (f - 0.35) * 0.72 : 0;
-          const forkX = (Math.cos(t * 21.0 * motion + k * 4.1 + d) * 0.28 + forkBias * (d % 2 === 0 ? -0.42 : 0.42)) * env;
-          const forkZ = (Math.sin(t * 19.0 * motion + k * 2.9 - d) * 0.28 + forkBias * 0.26) * env;
+          const forkX = (r2 * 0.28 + forkBias * (d % 2 === 0 ? -0.45 : 0.45)) * env;
+          const forkZ = (r1 * 0.28 + forkBias * 0.28) * env;
           bolt.forkArr[k * 3] = handX + (target.x - handX) * f + forkX;
           bolt.forkArr[k * 3 + 1] = handY + (target.y - handY) * f;
           bolt.forkArr[k * 3 + 2] = target.z * f + forkZ;

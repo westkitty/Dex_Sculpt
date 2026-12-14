@@ -33,6 +33,28 @@ const FLOATING_CHIP_COUNT = 14;
 const SHARD_COUNT = 72;
 const _dummy = new THREE.Object3D();
 
+function createSoftGlowTexture(): THREE.DataTexture {
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x - half) / half;
+      const dy = (y - half) / half;
+      const r = Math.min(1, Math.hypot(dx, dy));
+      const a = Math.pow(Math.max(0, 1 - r), 2.1);
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = Math.round(a * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createWeatheredEggshellTextures(): {
   map: THREE.DataTexture;
   bumpMap: THREE.DataTexture;
@@ -256,34 +278,44 @@ function createHolographicAuraShaderMaterial(): THREE.ShaderMaterial {
 
 function buildChildConstruct(mat: THREE.Material, geoList: { dispose(): void }[]): {
   group: THREE.Group;
+  torsoPivot: THREE.Group;
   leftArm: THREE.Mesh;
   rightArm: THREE.Mesh;
+  leftLeg: THREE.Mesh;
+  rightLeg: THREE.Mesh;
 } {
   const group = new THREE.Group();
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.y = 0.08;
+  group.add(torsoPivot);
+
   const headGeo = new THREE.SphereGeometry(0.072, 10, 8);
   const torsoGeo = new THREE.CylinderGeometry(0.048, 0.064, 0.2, 8);
   const limbGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.15, 6);
+  limbGeo.translate(0, -0.065, 0);
   geoList.push(headGeo, torsoGeo, limbGeo);
 
   const head = new THREE.Mesh(headGeo, mat);
-  head.position.y = 0.28;
+  head.position.y = 0.2;
   const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), mat);
-  hairCap.position.set(0, 0.295, -0.01);
+  hairCap.position.set(0, 0.215, -0.01);
   geoList.push(hairCap.geometry);
   const torso = new THREE.Mesh(torsoGeo, mat);
-  torso.position.y = 0.12;
+  torso.position.y = 0.04;
   const leftArm = new THREE.Mesh(limbGeo, mat);
-  leftArm.position.set(-0.075, 0.16, 0);
+  leftArm.position.set(-0.068, 0.12, 0);
   leftArm.rotation.z = 0.45;
   const rightArm = new THREE.Mesh(limbGeo, mat);
-  rightArm.position.set(0.075, 0.16, 0);
+  rightArm.position.set(0.068, 0.12, 0);
   rightArm.rotation.z = -0.45;
+  torsoPivot.add(head, hairCap, torso, leftArm, rightArm);
+
   const leftLeg = new THREE.Mesh(limbGeo, mat);
-  leftLeg.position.set(-0.032, 0.02, 0);
+  leftLeg.position.set(-0.032, 0.06, 0);
   const rightLeg = new THREE.Mesh(limbGeo, mat);
-  rightLeg.position.set(0.032, 0.02, 0);
-  group.add(head, hairCap, torso, leftArm, rightArm, leftLeg, rightLeg);
-  return { group, leftArm, rightArm };
+  rightLeg.position.set(0.032, 0.06, 0);
+  group.add(leftLeg, rightLeg);
+  return { group, torsoPivot, leftArm, rightArm, leftLeg, rightLeg };
 }
 
 export function createCradleExeModel(): CradleExeModelInstance {
@@ -304,6 +336,7 @@ export function createCradleExeModel(): CradleExeModelInstance {
     return item;
   };
 
+  const softGlowTex = track(createSoftGlowTexture());
   const eggTex = createWeatheredEggshellTextures();
   track(eggTex.map);
   track(eggTex.bumpMap);
@@ -404,7 +437,13 @@ export function createCradleExeModel(): CradleExeModelInstance {
   rubbleInst.instanceMatrix.needsUpdate = true;
   anatomyGroup.add(rubbleInst);
 
-  const rebarGeo = track(new THREE.CylinderGeometry(0.02, 0.026, 1.05, 6));
+  const rebarCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.5, 0),
+    new THREE.Vector3(0.06, -0.1, 0.04),
+    new THREE.Vector3(-0.05, 0.3, -0.03),
+    new THREE.Vector3(0.08, 0.58, 0.05),
+  ]);
+  const rebarGeo = track(new THREE.TubeGeometry(rebarCurve, 8, 0.022, 5, false));
   const rebarInst = new THREE.InstancedMesh(rebarGeo, rebarMat, REBAR_COUNT);
   rebarInst.name = 'cradle-structural-rebar';
   for (let i = 0; i < REBAR_COUNT; i++) {
@@ -491,7 +530,14 @@ export function createCradleExeModel(): CradleExeModelInstance {
   atticRoof.position.set(0, 1.05, 0);
   shelterGroup.add(atticRoof);
 
-  const constructs: { group: THREE.Group; leftArm: THREE.Mesh; rightArm: THREE.Mesh }[] = [];
+  const constructs: {
+    group: THREE.Group;
+    torsoPivot: THREE.Group;
+    leftArm: THREE.Mesh;
+    rightArm: THREE.Mesh;
+    leftLeg: THREE.Mesh;
+    rightLeg: THREE.Mesh;
+  }[] = [];
   const constructAnchors: [number, number, number][] = [
     [-0.18, -0.55, 0.16],
     [0.24, 0.03, 0.15],
@@ -515,6 +561,39 @@ export function createCradleExeModel(): CradleExeModelInstance {
   shardInst.name = 'cradle-glitch-shards';
   shardInst.frustumCulled = false;
   effectsGroup.add(shardInst);
+
+  // Drifting violet lullaby light-motes rising from the fractured egg
+  const MOTE_COUNT = 120;
+  const motePositions = new Float32Array(MOTE_COUNT * 3);
+  const moteSeeds = new Float32Array(MOTE_COUNT * 3);
+  for (let i = 0; i < MOTE_COUNT; i++) {
+    const a = (i * 2.39996) % (Math.PI * 2);
+    const rad = 0.25 + ((i * 19) % 100) * 0.011;
+    moteSeeds[i * 3] = Math.cos(a) * rad;
+    moteSeeds[i * 3 + 1] = -0.8 + ((i * 29) % 100) * 0.026;
+    moteSeeds[i * 3 + 2] = 0.15 + Math.sin(a) * rad * 0.65;
+    motePositions[i * 3] = moteSeeds[i * 3];
+    motePositions[i * 3 + 1] = moteSeeds[i * 3 + 1];
+    motePositions[i * 3 + 2] = moteSeeds[i * 3 + 2];
+  }
+  const moteGeo = track(new THREE.BufferGeometry());
+  const moteAttr = new THREE.BufferAttribute(motePositions, 3);
+  moteGeo.setAttribute('position', moteAttr);
+  const moteMat = track(
+    new THREE.PointsMaterial({
+      color: 0xd4b2ff,
+      map: softGlowTex,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.78,
+      alphaTest: 0.02,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  const lullabyMotes = new THREE.Points(moteGeo, moteMat);
+  lullabyMotes.name = 'cradle-lullaby-motes';
+  effectsGroup.add(lullabyMotes);
 
   const update = (_dt: number, state: CradleExeAnimationState): void => {
     const t = state.elapsed;
@@ -587,8 +666,12 @@ export function createCradleExeModel(): CradleExeModelInstance {
       const jitterX = Math.sin(t * (9.5 + c * 3.1) * motion) * instability * 0.18;
       fig.group.position.set(bx + pace + jitterX, by + Math.sin(t * 1.8 * motion + c) * 0.035, bz);
       fig.group.rotation.y = Math.sin(t * 1.2 * motion + c * 1.5) * 0.36;
+      fig.torsoPivot.rotation.z = Math.sin(t * 1.4 * motion + c) * 0.08;
       fig.leftArm.rotation.z = 0.45 + Math.sin(t * (2.4 + c * 0.5) * motion + c) * (c === 1 ? 0.55 : 0.35);
       fig.rightArm.rotation.z = -0.45 - Math.cos(t * (2.1 + c * 0.4) * motion + c) * 0.38;
+      const walkSwing = c === 0 ? Math.sin(t * 2.6 * motion) * 0.32 : Math.sin(t * 1.2 * motion + c) * 0.08;
+      fig.leftLeg.rotation.x = walkSwing;
+      fig.rightLeg.rotation.x = -walkSwing;
     }
 
     if (state.effectsEnabled) {
@@ -605,6 +688,16 @@ export function createCradleExeModel(): CradleExeModelInstance {
         shardInst.setMatrixAt(i, _dummy.matrix);
       }
       shardInst.instanceMatrix.needsUpdate = true;
+
+      const activeMotes = state.qualityTier === 'low' ? 50 : MOTE_COUNT;
+      moteGeo.setDrawRange(0, activeMotes);
+      for (let i = 0; i < activeMotes; i++) {
+        const rise = ((moteSeeds[i * 3 + 1] + t * 0.38 * motion + 2.4) % 2.6) - 0.85;
+        motePositions[i * 3] = moteSeeds[i * 3] + Math.sin(t * 1.1 * motion + i) * 0.14;
+        motePositions[i * 3 + 1] = rise;
+        motePositions[i * 3 + 2] = moteSeeds[i * 3 + 2] + Math.cos(t * 0.95 * motion + i) * 0.12;
+      }
+      moteAttr.needsUpdate = true;
     }
   };
 

@@ -24,7 +24,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/MagmaPleuronModel.ts",
-      "procedural_source_sha256": "f6d8df0af3e7c38ac954767d4486deaa42ce9cf9ea6dcbd8a9cfba8a796b6207",
+      "procedural_source_sha256": "bfcdd5abef513fb692549307000d49611c0c6e5065ba8c89e4bc74d4f1e29641",
       "thumbnail": "./menagerie-thumbnails/drk-001-magma-pleuron.png",
       "reference_authority": "S4 Folio drk-001 + Verified Azure/Celshade plates + Field Guide MagmaPleuronModel",
       "notes": "Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
@@ -51,7 +51,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/LyriborisModel.ts",
-      "procedural_source_sha256": "78f435e48f829772235a0492c7cf4106e9d2392aa092ba75a451887ca752ee48",
+      "procedural_source_sha256": "ba53b5900712fb1586746dfc0968209290106a71dfa6786f8b55689e842baeab",
       "thumbnail": "./menagerie-thumbnails/drk-032-lyriboris.png",
       "reference_authority": "S4 Folio drk-032 + Verified Azure/Celshade plates + DRK-032 geometry manifest",
       "notes": "Phase 1 pilot. Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
@@ -78,7 +78,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/FeralseedModel.ts",
-      "procedural_source_sha256": "df48544881bcc72ea857a4c149dd47fe52be732e98262577f7d7b815a18a0fc4",
+      "procedural_source_sha256": "d524d662e98bb52ddf1e4e462b54e47f67e7748356ebdc08466720efa8671ce7",
       "thumbnail": "./menagerie-thumbnails/drk-021-feralseed.png",
       "reference_authority": "S4 Folio drk-021 + Verified Azure/Celshade plates",
       "notes": "Original source-grounded construction. Byte-identical procedural Three.js model shared with Museum of Me."
@@ -105,7 +105,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/FoldhowlModel.ts",
-      "procedural_source_sha256": "4665fd02e7ef6752bfdf8845eca330359debc30186238f3d4b60fb99c1e94ae5",
+      "procedural_source_sha256": "48e2faacbfc2f8ba7933caff1bbfe84cfacd14f8938e1afca1528fae767c150b",
       "thumbnail": "./menagerie-thumbnails/drk-055-foldhowl.png",
       "reference_authority": "S4 Folio drk-055 + Verified Azure/Celshade plates + Field Guide FoldhowlModel",
       "notes": "Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
@@ -131,7 +131,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/GridsaintModel.ts",
-      "procedural_source_sha256": "fe26906495a97b909cfc93916ee87d065a7a05d2bf6cb1939ddb6f846591b19c",
+      "procedural_source_sha256": "e3b0eb07bc6e3cee0a25f167602a44a034218ec63d5e93d2dd59013efa80b5d0",
       "thumbnail": "./menagerie-thumbnails/drk-038-gridsaint.png",
       "reference_authority": "S4 Folio drk-038 + Verified Azure/Celshade plates + Field Guide PowerLatticeRegulatorModel",
       "notes": "Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
@@ -156,7 +156,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/CradleExeModel.ts",
-      "procedural_source_sha256": "c34f342d4b758906639ca3b0846f365b749a10cde9d8abc5392377f341b0b828",
+      "procedural_source_sha256": "b72f0c84ead46eaeb0432d4fa9e22bbc2a379f67e4af935f4bf5eff53aa203a1",
       "thumbnail": "./menagerie-thumbnails/drk-054-cradle-exe.png",
       "reference_authority": "S4 Folio drk-054 + Verified Azure/Celshade plates + Field Guide CradleExeModel",
       "notes": "Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
@@ -184,7 +184,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/SkymournModel.ts",
-      "procedural_source_sha256": "db941b8c9d54886b86f794533a1d8269a057fc095133624d8abc54898723836f",
+      "procedural_source_sha256": "9e941b8197ef9dea68a0a105996fa1d3a4eb409bb7ca0e7017bd70e6a33d736a",
       "thumbnail": "./menagerie-thumbnails/drk-014-skymourn.png",
       "reference_authority": "Controlling Owner Screenshots (skymourn-owner-01..04.webp) + S4 Folio drk-014",
       "notes": "Phase 1 pilot. Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."

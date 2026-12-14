@@ -272,6 +272,45 @@ function createSpiritWispShaderMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function createBaseMistShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 0.72 },
+      uThermal: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform float uThermal;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv - 0.5;
+        float r = length(p * vec2(1.0, 1.45));
+        float cloud = smoothstep(0.5, 0.08, r);
+        float swirl = sin(vUv.x * 16.0 - uTime * 0.9) * cos(vUv.y * 12.0 + uTime * 0.7) * 0.5 + 0.5;
+        float alpha = cloud * (0.2 + swirl * 0.42) * uIntensity * 0.65;
+        if (alpha < 0.01) discard;
+        vec3 frost = vec3(0.62, 0.88, 1.0);
+        vec3 warmSteam = vec3(0.92, 0.82, 0.78);
+        vec3 col = mix(frost, warmSteam, clamp(uThermal, 0.0, 1.0) * 0.45);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
 function sampleSkymournSpine(
   u: number,
   t: number,
@@ -329,7 +368,7 @@ function buildSculptedPorcelainMaskGeometry(): THREE.BufferGeometry {
     z += Math.exp(-Math.pow((vRow - 0.86) / 0.12, 2)) * 0.04;
 
     if (!backShell) {
-      // Deep sorrowful almond-teardrop eye hollows angled subtly downward outward
+      // Deep sorrowful almond-teardrop eye hollows + subtle sculpted eyelid rims & tear-duct channels
       const eyeY = 0.08;
       const eyeX = 0.255;
       for (const side of [-1, 1]) {
@@ -341,7 +380,16 @@ function buildSculptedPorcelainMaskGeometry(): THREE.BufferGeometry {
         const dEye = Math.hypot(rx / 0.135, ry / 0.175);
         if (dEye < 1) {
           const well = Math.pow(1 - dEye * dEye, 1.45);
-          z -= well * 0.26;
+          z -= well * 0.27;
+        } else if (dEye < 1.28) {
+          // Subtle raised upper/lower eyelid rim contour
+          const rim = Math.sin(((dEye - 1.0) / 0.28) * Math.PI);
+          z += rim * 0.022;
+        }
+        // Subtle vertical tear-duct groove down lower cheek
+        if (y < eyeY && y > -0.95) {
+          const dTear = Math.abs(x - side * (eyeX * (0.3 + 0.7 * ((y + 0.95) / (eyeY + 0.95)))));
+          if (dTear < 0.045) z -= (1 - dTear / 0.045) * 0.022;
         }
       }
     } else {
@@ -421,6 +469,29 @@ function buildCurvedObsidianScytheGeometry(): THREE.BufferGeometry {
     bevelThickness: 0.022,
   });
   geo.translate(0, 0, -0.035);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildBroadDorsalObsidianFinGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.16, 0);
+  shape.quadraticCurveTo(-0.22, 0.45, -0.08, 1.05);
+  shape.lineTo(0.03, 1.38);
+  shape.lineTo(0.14, 0.85);
+  shape.lineTo(0.22, 0.94);
+  shape.quadraticCurveTo(0.24, 0.4, 0.16, 0);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.09,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.026,
+    bevelThickness: 0.026,
+  });
+  geo.translate(0, 0, -0.045);
   geo.computeVertexNormals();
   return geo;
 }
@@ -507,12 +578,14 @@ export function createSkymournModel(): SkymournModelInstance {
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: maskTex,
+      bumpMap: maskTex,
+      bumpScale: 0.025,
       emissive: 0x3b4860,
       emissiveIntensity: 0.24,
-      roughness: 0.22,
+      roughness: 0.2,
       metalness: 0.03,
-      clearcoat: 0.88,
-      clearcoatRoughness: 0.14,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
     }),
   );
 
@@ -616,14 +689,29 @@ export function createSkymournModel(): SkymournModelInstance {
   bodyMesh.frustumCulled = false;
   anatomyGroup.add(bodyMesh);
 
-  // 2. Sculpted 64x64 Noh mask, recessed eyes, 3D cheek tear rivulets & 112-blade crown
+  // 2. Hierarchical cervical rig: neckAnchor -> craniumRig -> maskRig + articulated brow crest wings
   const headGroup = new THREE.Group();
   headGroup.name = 'skymourn-head';
   anatomyGroup.add(headGroup);
 
+  const craniumRig = new THREE.Group();
+  craniumRig.name = 'skymourn-cranium-rig';
+  headGroup.add(craniumRig);
+
+  const maskRig = new THREE.Group();
+  maskRig.name = 'skymourn-mask-rig';
+  craniumRig.add(maskRig);
+
+  const craniumGeo = track(new THREE.SphereGeometry(0.66, 18, 16));
+  craniumGeo.scale(0.88, 1.18, 0.94);
+  const craniumMesh = new THREE.Mesh(craniumGeo, obsidianBladeMat);
+  craniumMesh.position.set(0, 0.04, -0.48);
+  craniumMesh.name = 'skymourn-obsidian-cranium';
+  craniumRig.add(craniumMesh);
+
   const maskMesh = new THREE.Mesh(track(buildSculptedPorcelainMaskGeometry()), maskMat);
   maskMesh.name = 'skymourn-white-mask';
-  headGroup.add(maskMesh);
+  maskRig.add(maskMesh);
 
   const socketGeo = track(new THREE.SphereGeometry(0.125, 16, 14));
   socketGeo.scale(0.88, 1.18, 0.35);
@@ -633,16 +721,18 @@ export function createSkymournModel(): SkymournModelInstance {
   const rightSocket = new THREE.Mesh(socketGeo, eyeSocketMat);
   rightSocket.position.set(0.255, 0.08, 0.21);
   rightSocket.rotation.set(0.05, 0.22, -0.22);
-  headGroup.add(leftSocket, rightSocket);
+  maskRig.add(leftSocket, rightSocket);
 
   const glintGeo = track(new THREE.SphereGeometry(0.034, 10, 10));
   const leftGlint = new THREE.Mesh(glintGeo, eyeEmberMat);
   leftGlint.position.set(-0.255, 0.078, 0.242);
   const rightGlint = new THREE.Mesh(glintGeo, eyeEmberMat);
   rightGlint.position.set(0.255, 0.078, 0.242);
-  headGroup.add(leftGlint, rightGlint);
+  maskRig.add(leftGlint, rightGlint);
 
-  // Sculpted 3D cheek tear rivulets flowing flush across mask cheeks to chin tip
+  // Sculpted 3D cheek tear rivulets + pulsing tear beads flowing to chin tip
+  const tearBeadGeo = track(new THREE.SphereGeometry(0.024, 8, 8));
+  const tearBeads: { mesh: THREE.Mesh; side: number; phase: number }[] = [];
   for (const side of [-1, 1]) {
     for (const lane of [-0.03, 0.035]) {
       const tearCurve = new THREE.CatmullRomCurve3([
@@ -652,16 +742,38 @@ export function createSkymournModel(): SkymournModelInstance {
         new THREE.Vector3(side * 0.035, -1.08, 0.16),
       ]);
       const tearGeo = track(new THREE.TubeGeometry(tearCurve, 18, 0.017, 6, false));
-      headGroup.add(new THREE.Mesh(tearGeo, tearRivuletMat));
+      maskRig.add(new THREE.Mesh(tearGeo, tearRivuletMat));
+    }
+    for (let b = 0; b < 6; b++) {
+      const bead = new THREE.Mesh(tearBeadGeo, tearRivuletMat);
+      maskRig.add(bead);
+      tearBeads.push({ mesh: bead, side, phase: b / 6 });
     }
   }
 
-  // 4-tier sweeping symmetrical obsidian crystal crown strictly behind mask rim
+  // Articulated left/right obsidian crest wings on craniumRig
   const bladeGeo = track(buildCurvedObsidianScytheGeometry());
+  const leftCrestWing = new THREE.Group();
+  const rightCrestWing = new THREE.Group();
+  for (const [side, wing] of [
+    [-1, leftCrestWing],
+    [1, rightCrestWing],
+  ] as const) {
+    wing.position.set(side * 0.56, 0.34, -0.32);
+    for (let k = 0; k < 4; k++) {
+      const horn = new THREE.Mesh(bladeGeo, obsidianBladeMat);
+      horn.rotation.set(-0.92 - k * 0.12, 0, side * (0.45 + k * 0.16));
+      horn.scale.set(1.15, 1.35 + k * 0.24, 1.0);
+      wing.add(horn);
+    }
+    craniumRig.add(wing);
+  }
+
+  // 4-tier sweeping symmetrical obsidian crystal crown strictly behind mask rim
   const crownMesh = new THREE.InstancedMesh(bladeGeo, obsidianBladeMat, CROWN_BLADES);
   crownMesh.name = 'skymourn-crown-ruff';
   crownMesh.frustumCulled = false;
-  headGroup.add(crownMesh);
+  craniumRig.add(crownMesh);
 
   const crownSpecs = Array.from({ length: CROWN_BLADES }, (_, i) => {
     // 3 swept-back gothic tiers strictly behind the porcelain mask (never circular fan)
@@ -710,11 +822,23 @@ export function createSkymournModel(): SkymournModelInstance {
     };
   });
 
-  // 3. 400 Densely shingled curved obsidian armor blades (start cleanly behind head collar)
+  // 3. 400 Densely shingled curved obsidian armor blades + 120 broad serrated dorsal fins + tail finial
   const bodyBlades = new THREE.InstancedMesh(bladeGeo, obsidianBladeMat, BLADE_COUNT);
   bodyBlades.name = 'skymourn-obsidian-blades';
   bodyBlades.frustumCulled = false;
   anatomyGroup.add(bodyBlades);
+
+  const finGeo = track(buildBroadDorsalObsidianFinGeometry());
+  const DORSAL_FIN_COUNT = 120;
+  const dorsalFins = new THREE.InstancedMesh(finGeo, obsidianBladeMat, DORSAL_FIN_COUNT);
+  dorsalFins.name = 'skymourn-dorsal-fins';
+  dorsalFins.frustumCulled = false;
+  anatomyGroup.add(dorsalFins);
+
+  const tailFinial = new THREE.Mesh(finGeo, obsidianBladeMat);
+  tailFinial.name = 'skymourn-tail-finial';
+  tailFinial.scale.set(0.85, 1.35, 0.85);
+  anatomyGroup.add(tailFinial);
 
   const bladeSpecs = Array.from({ length: BLADE_COUNT }, (_, i) => {
     const u = 0.11 + (i / BLADE_COUNT) * 0.86;
@@ -796,7 +920,17 @@ export function createSkymournModel(): SkymournModelInstance {
     coilCurtains.push({ mesh: m, u, baseLength: 0.74 + (i % 4) * 0.2, yaw });
   }
 
-  // 6. Ethereal spiraling blue spirit-frost wisps (skymourn-owner-04)
+  // 6. Ethereal spiraling blue spirit-frost wisps + GLSL billowing base mist plumes
+  const baseMistMat = track(createBaseMistShaderMaterial());
+  const baseMistGeo = track(new THREE.PlaneGeometry(4.2, 1.9));
+  for (let m = 0; m < 4; m++) {
+    const mist = new THREE.Mesh(baseMistGeo, baseMistMat);
+    mist.position.set((m - 1.5) * 1.15, -5.65 + (m % 2) * 0.35, -0.4 + (m % 2) * 0.65);
+    mist.rotation.y = (m * Math.PI) / 4;
+    mist.name = `skymourn-base-mist-${m}`;
+    effectsGroup.add(mist);
+  }
+
   const wispMat = track(createSpiritWispShaderMaterial());
   const wispMeshes: THREE.Mesh[] = [];
   for (let w = 0; w < 6; w++) {
@@ -861,8 +995,12 @@ export function createSkymournModel(): SkymournModelInstance {
     waterfallMat.uniforms.uTime.value = t * motion;
     waterfallMat.uniforms.uIntensity.value = 0.72 + cool * 0.25 - warm * 0.15;
     waterfallMat.uniforms.uThermal.value = state.thermalShift;
+    baseMistMat.uniforms.uTime.value = t * motion;
+    baseMistMat.uniforms.uIntensity.value = 0.68 + cool * 0.28;
+    baseMistMat.uniforms.uThermal.value = state.thermalShift;
     wispMat.uniforms.uTime.value = t * motion;
     wispMat.uniforms.uIntensity.value = 0.52 + cool * 0.35 + state.attentionShift * 0.2;
+    snowMat.color.setRGB(0.86 + warm * 0.14, 0.94 - warm * 0.22, 1.0 - warm * 0.45);
 
     obsidianBodyMat.emissiveIntensity = 0.45 + warm * 0.95 - cool * 0.24 + Math.sin(t * 1.4) * 0.06;
     eyeEmberMat.emissiveIntensity = 0.85 + warm * 1.2 + state.attentionShift * 0.55;
@@ -892,8 +1030,9 @@ export function createSkymournModel(): SkymournModelInstance {
         const theta = (j / BODY_RADIAL) * Math.PI * 2;
         const cos = Math.cos(theta);
         const sin = Math.sin(theta);
+        const keel = sin > 0.65 ? 1.14 : sin < -0.55 ? 0.88 : 1.0;
         const rx = radius * 0.96;
-        const ry = radius * (sin > 0 ? 1.24 : 0.8);
+        const ry = radius * (sin > 0 ? 1.24 : 0.8) * keel;
 
         _pos
           .copy(_p)
@@ -922,11 +1061,31 @@ export function createSkymournModel(): SkymournModelInstance {
     headGroup.position.copy(_p).add(new THREE.Vector3(0, 0.32 + Math.sin(t * 0.85 * motion) * 0.08, 0.82));
     headGroup.scale.setScalar(1.3);
     const griefShudder = Math.sin(t * 7.4 * motion) * 0.008 * motion * (1 + cool * 0.8);
+    const griefBow = Math.pow(Math.max(0, Math.sin(t * 0.55 * motion)), 2.0) * 0.12;
     headGroup.rotation.set(
-      0.18 + Math.sin(t * 0.68 * motion) * 0.09 + state.attentionShift * 0.1 + griefShudder,
+      0.18 + Math.sin(t * 0.68 * motion) * 0.09 + state.attentionShift * 0.1 + griefShudder + griefBow,
       (state.refusing ? 0.68 : -0.18) + Math.sin(t * 0.46 * motion) * 0.16 - state.attentionShift * 0.08,
       Math.sin(t * 0.52 * motion) * 0.08 + griefShudder,
     );
+    // Secondary spring-follow lag on craniumRig & brow crest wings
+    craniumRig.rotation.x = Math.sin(t * 0.68 * motion - 0.35) * 0.06;
+    craniumRig.rotation.z = Math.cos(t * 0.52 * motion - 0.35) * 0.05;
+    const wingFlare = 0.08 + cool * 0.14 + Math.sin(t * 1.1 * motion) * 0.08;
+    leftCrestWing.rotation.z = wingFlare;
+    rightCrestWing.rotation.z = -wingFlare;
+
+    // Gaze-tracking pupils & pulsing cheek tear beads
+    const gazeShift = state.refusing ? -0.024 : state.attentionShift * 0.022;
+    leftGlint.position.x = -0.255 + gazeShift;
+    rightGlint.position.x = 0.255 + gazeShift;
+    for (const tb of tearBeads) {
+      const f = (t * (0.42 + cool * 0.22) * motion + tb.phase) % 1;
+      const yB = -0.02 - f * 1.06;
+      const xB = tb.side * (0.245 * (1 - f * 0.85));
+      const zB = 0.355 - f * f * 0.18;
+      tb.mesh.position.set(xB, yB, zB);
+      tb.mesh.scale.setScalar(0.75 + Math.sin(f * Math.PI) * 0.45);
+    }
 
     for (let i = 0; i < CROWN_BLADES; i++) {
       const c = crownSpecs[i];
@@ -979,6 +1138,43 @@ export function createSkymournModel(): SkymournModelInstance {
       bodyBlades.setMatrixAt(i, _mat4);
     }
     bodyBlades.instanceMatrix.needsUpdate = true;
+
+    for (let i = 0; i < DORSAL_FIN_COUNT; i++) {
+      const u = 0.09 + (i / DORSAL_FIN_COUNT) * 0.88;
+      sampleSkymournSpine(u, t, state.attentionShift, state.refusing, state.reducedMotion, _p);
+      sampleSkymournSpine(
+        Math.min(1, u + 0.008),
+        t,
+        state.attentionShift,
+        state.refusing,
+        state.reducedMotion,
+        _pNext,
+      );
+      _tangent.subVectors(_pNext, _p).normalize();
+      const refAxis = Math.abs(_tangent.dot(_up)) > 0.92 ? _ref : _up;
+      _side.crossVectors(refAxis, _tangent).normalize();
+      _normal.crossVectors(_tangent, _side).normalize();
+
+      const bodyRad = 1.06 * Math.pow(1.0 - u * 0.8, 0.72) + Math.sin(u * Math.PI) * 0.28;
+      _pos.copy(_p).addScaledVector(_normal, bodyRad * 0.96);
+      _tmpV
+        .set(0, 0, 0)
+        .addScaledVector(_tangent, -0.78)
+        .addScaledVector(_normal, 0.62)
+        .normalize();
+      _quat.setFromUnitVectors(_up, _tmpV);
+      const s = (1.15 - u * 0.72) * (0.85 + (i % 3) * 0.14);
+      _scale.set(s, s * 1.15, s);
+      _mat4.compose(_pos, _quat, _scale);
+      dorsalFins.setMatrixAt(i, _mat4);
+    }
+    dorsalFins.instanceMatrix.needsUpdate = true;
+
+    sampleSkymournSpine(1.0, t, state.attentionShift, state.refusing, state.reducedMotion, _p);
+    sampleSkymournSpine(0.985, t, state.attentionShift, state.refusing, state.reducedMotion, _pNext);
+    _tangent.subVectors(_p, _pNext).normalize();
+    tailFinial.position.copy(_p);
+    tailFinial.quaternion.setFromUnitVectors(_up, _tangent);
 
     for (let i = 0; i < FROST_COUNT; i++) {
       const f = frostSpecs[i];
