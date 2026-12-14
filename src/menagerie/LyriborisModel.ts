@@ -18,12 +18,14 @@ export interface LyriborisModelInstance {
   dispose(): void;
 }
 
-const RIBBON_SEGMENTS = 156;
-const RIBBON_RADIAL = 12;
-const FORK_COUNT = 32;
-const SPIRE_COUNT = 32;
-const RING_COUNT = 14;
-const DUST_COUNT = 260;
+const RIBBON_SEGMENTS = 200;
+const RIBBON_RADIAL = 16;
+const FORK2_COUNT = 22;
+const FORK3_COUNT = 12;
+const LOOP_AERIAL_COUNT = 12;
+const SPIRE_COUNT = 24;
+const RING_COUNT = 18;
+const DUST_COUNT = 320;
 
 const _p = new THREE.Vector3();
 const _pNext = new THREE.Vector3();
@@ -66,36 +68,43 @@ function createHarmonicRibbonTextures(): {
   map: THREE.DataTexture;
   emissiveMap: THREE.DataTexture;
 } {
-  const w = 256;
-  const h = 256;
+  const w = 512;
+  const h = 512;
   const albedo = new Uint8Array(w * h * 4);
   const emissive = new Uint8Array(w * h * 4);
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
-      const u = x / w; // radial around tube (0=side, 0.25=top metallic spine, 0.75=cyan underside)
-      const v = y / h; // along ribbon length
-      const eqStripe = Math.sin(v * Math.PI * 56) > -0.08;
-      const seam = Math.abs(Math.sin(v * Math.PI * 14)) > 0.96;
-      const isBelly = Math.sin(u * Math.PI * 2) < -0.15;
+      const u = x / w;
+      const v = y / h;
+      const eqStripe = Math.sin(v * Math.PI * 52) > 0.0;
+      const seam = Math.abs(Math.sin(v * Math.PI * 16)) > 0.955;
+      const isBelly = Math.sin(u * Math.PI * 2) < -0.05;
 
       if (isBelly && eqStripe) {
-        albedo[i] = 74;
-        albedo[i + 1] = 240;
-        albedo[i + 2] = 232;
-        emissive[i] = 48;
-        emissive[i + 1] = 232;
-        emissive[i + 2] = 222;
+        albedo[i] = 56;
+        albedo[i + 1] = 248;
+        albedo[i + 2] = 236;
+        emissive[i] = 44;
+        emissive[i + 1] = 242;
+        emissive[i + 2] = 230;
+      } else if (isBelly) {
+        albedo[i] = 24;
+        albedo[i + 1] = 34;
+        albedo[i + 2] = 48;
+        emissive[i] = 0;
+        emissive[i + 1] = 0;
+        emissive[i + 2] = 0;
       } else if (seam) {
-        albedo[i] = 68;
-        albedo[i + 1] = 78;
-        albedo[i + 2] = 94;
+        albedo[i] = 62;
+        albedo[i + 1] = 74;
+        albedo[i + 2] = 92;
         emissive[i] = 0;
         emissive[i + 1] = 0;
         emissive[i + 2] = 0;
       } else {
-        const brushed = 136 + Math.round(Math.sin(u * 60 + v * 12) * 18);
+        const brushed = 144 + Math.round(Math.sin(u * 68 + v * 14) * 18);
         albedo[i] = brushed;
         albedo[i + 1] = brushed + 6;
         albedo[i + 2] = brushed + 18;
@@ -116,6 +125,41 @@ function createHarmonicRibbonTextures(): {
     t.needsUpdate = true;
   }
   return { map, emissiveMap };
+}
+
+function createMistRibbonShaderMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uResonance: { value: 0.3 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uResonance;
+      varying vec2 vUv;
+
+      void main() {
+        float edgeX = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
+        float edgeY = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.84, vUv.y);
+        float wave = sin(vUv.y * 28.0 - uTime * 2.4 + sin(vUv.x * 8.0)) * 0.5 + 0.5;
+        float alpha = edgeX * edgeY * (0.12 + wave * 0.42) * (0.65 + uResonance * 0.65);
+        if (alpha < 0.01) discard;
+        vec3 col = mix(vec3(0.18, 0.85, 0.82), vec3(0.75, 1.0, 0.98), wave);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
 }
 
 function sampleLyriborisSpine(
@@ -141,34 +185,64 @@ function sampleLyriborisSpine(
   return out.set(x, y, z);
 }
 
-/**
- * Builds a true stepped 2-pronged metallic tuning fork mesh (base socket + yoke + twin tines).
- */
-function buildTuningForkGeometry(): THREE.BufferGeometry {
+function buildTuningFork2Geometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
-  shape.moveTo(-0.04, 0);
-  shape.lineTo(0.04, 0);
-  shape.lineTo(0.05, 0.24);
-  shape.lineTo(0.14, 0.34);
-  shape.lineTo(0.14, 1.0);
-  shape.lineTo(0.08, 1.0);
-  shape.lineTo(0.08, 0.4);
-  shape.lineTo(-0.08, 0.4);
-  shape.lineTo(-0.08, 1.0);
-  shape.lineTo(-0.14, 1.0);
-  shape.lineTo(-0.14, 0.34);
-  shape.lineTo(-0.05, 0.24);
+  shape.moveTo(-0.045, 0);
+  shape.lineTo(0.045, 0);
+  shape.lineTo(0.055, 0.24);
+  shape.lineTo(0.15, 0.34);
+  shape.lineTo(0.15, 1.05);
+  shape.lineTo(0.085, 1.05);
+  shape.lineTo(0.085, 0.4);
+  shape.lineTo(-0.085, 0.4);
+  shape.lineTo(-0.085, 1.05);
+  shape.lineTo(-0.15, 1.05);
+  shape.lineTo(-0.15, 0.34);
+  shape.lineTo(-0.055, 0.24);
   shape.closePath();
 
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.04,
+    depth: 0.045,
     bevelEnabled: true,
     bevelSegments: 1,
     steps: 1,
     bevelSize: 0.008,
     bevelThickness: 0.008,
   });
-  geo.translate(0, 0, -0.02);
+  geo.translate(0, 0, -0.0225);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildTuningFork3Geometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.05, 0);
+  shape.lineTo(0.05, 0);
+  shape.lineTo(0.06, 0.22);
+  shape.lineTo(0.2, 0.34);
+  shape.lineTo(0.2, 1.12);
+  shape.lineTo(0.14, 1.12);
+  shape.lineTo(0.14, 0.42);
+  shape.lineTo(0.03, 0.42);
+  shape.lineTo(0.03, 1.18);
+  shape.lineTo(-0.03, 1.18);
+  shape.lineTo(-0.03, 0.42);
+  shape.lineTo(-0.14, 0.42);
+  shape.lineTo(-0.14, 1.12);
+  shape.lineTo(-0.2, 1.12);
+  shape.lineTo(-0.2, 0.34);
+  shape.lineTo(-0.06, 0.22);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.045,
+    bevelEnabled: true,
+    bevelSegments: 1,
+    steps: 1,
+    bevelSize: 0.008,
+    bevelThickness: 0.008,
+  });
+  geo.translate(0, 0, -0.0225);
   geo.computeVertexNormals();
   return geo;
 }
@@ -202,32 +276,32 @@ export function createLyriborisModel(): LyriborisModelInstance {
       map: ribbonTex.map,
       emissive: 0x3ef2e4,
       emissiveMap: ribbonTex.emissiveMap,
-      emissiveIntensity: 0.9,
-      roughness: 0.24,
-      metalness: 0.72,
+      emissiveIntensity: 0.95,
+      roughness: 0.22,
+      metalness: 0.76,
     }),
   );
 
   const metalForkMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0xd0dce8,
+      color: 0xd4e0ec,
       emissive: 0x26828a,
-      emissiveIntensity: 0.22,
-      roughness: 0.22,
-      metalness: 0.86,
+      emissiveIntensity: 0.24,
+      roughness: 0.2,
+      metalness: 0.88,
     }),
   );
 
   const apertureMat = track(
     new THREE.MeshStandardMaterial({
-      color: 0x6ffcf0,
+      color: 0x74fcf0,
       emissive: 0x2be8da,
-      emissiveIntensity: 1.35,
-      roughness: 0.2,
+      emissiveIntensity: 1.4,
+      roughness: 0.18,
     }),
   );
 
-  // 1. Deforming metallic harmonic ribbon body (`lyriboris-ribbon-body`)
+  // 1. High-res 200x16 metallic harmonic ribbon body (`lyriboris-ribbon-body`)
   const vCount = (RIBBON_SEGMENTS + 1) * (RIBBON_RADIAL + 1);
   const positions = new Float32Array(vCount * 3);
   const normals = new Float32Array(vCount * 3);
@@ -263,45 +337,59 @@ export function createLyriborisModel(): LyriborisModelInstance {
   ribbonMesh.frustumCulled = false;
   anatomyGroup.add(ribbonMesh);
 
-  // Sculpted acoustic prow head crest with twin cyan resonator ports
+  // Sculpted acoustic prow head crest + parabolic resonators + whisker antennae
   const prowGroup = new THREE.Group();
   prowGroup.name = 'lyriboris-acoustic-prow';
   anatomyGroup.add(prowGroup);
 
-  const prowConeGeo = track(new THREE.ConeGeometry(0.32, 0.85, 8));
+  const prowConeGeo = track(new THREE.ConeGeometry(0.32, 0.88, 8));
   prowConeGeo.rotateZ(Math.PI * 0.5);
-  prowConeGeo.scale(1.0, 0.55, 1.35);
-  const prowMesh = new THREE.Mesh(prowConeGeo, metalForkMat);
-  prowGroup.add(prowMesh);
+  prowConeGeo.scale(1.0, 0.52, 1.35);
+  prowGroup.add(new THREE.Mesh(prowConeGeo, metalForkMat));
 
-  const portGeo = track(new THREE.TorusGeometry(0.09, 0.024, 8, 16));
+  const portGeo = track(new THREE.TorusGeometry(0.1, 0.024, 8, 18));
+  const whiskerGeo = track(new THREE.CylinderGeometry(0.008, 0.02, 0.85, 5));
+  whiskerGeo.rotateZ(-Math.PI * 0.5);
   for (const side of [-1, 1]) {
     const port = new THREE.Mesh(portGeo, apertureMat);
-    port.position.set(0.05, 0.02, side * 0.22);
+    port.position.set(0.06, 0.02, side * 0.23);
     port.rotation.y = Math.PI * 0.5;
     prowGroup.add(port);
+
+    const whisker = new THREE.Mesh(whiskerGeo, metalForkMat);
+    whisker.position.set(-0.22, 0.14, side * 0.2);
+    whisker.rotation.set(0, side * 0.32, 0.16);
+    prowGroup.add(whisker);
   }
 
-  // 2. Sculpted dorsal tuning forks & tiered harmonic spires
-  const forkGeo = track(buildTuningForkGeometry());
-  const forkInst = new THREE.InstancedMesh(forkGeo, metalForkMat, FORK_COUNT);
-  forkInst.name = 'lyriboris-tuning-forks';
-  forkInst.frustumCulled = false;
-  anatomyGroup.add(forkInst);
+  // 2. 4 Distinct dorsal acoustic arrays (2-prong forks, 3-prong forks, dipole loops, spires)
+  const fork2Inst = new THREE.InstancedMesh(track(buildTuningFork2Geometry()), metalForkMat, FORK2_COUNT);
+  fork2Inst.name = 'lyriboris-tuning-forks';
+  fork2Inst.frustumCulled = false;
 
-  const spireGeo = track(new THREE.CylinderGeometry(0.012, 0.055, 0.92, 6));
-  spireGeo.translate(0, 0.46, 0);
+  const fork3Inst = new THREE.InstancedMesh(track(buildTuningFork3Geometry()), metalForkMat, FORK3_COUNT);
+  fork3Inst.name = 'lyriboris-concert-forks';
+  fork3Inst.frustumCulled = false;
+
+  const loopGeo = track(new THREE.TorusGeometry(0.22, 0.028, 6, 18));
+  loopGeo.translate(0, 0.48, 0);
+  const loopInst = new THREE.InstancedMesh(loopGeo, metalForkMat, LOOP_AERIAL_COUNT);
+  loopInst.name = 'lyriboris-loop-aerials';
+  loopInst.frustumCulled = false;
+
+  const spireGeo = track(new THREE.CylinderGeometry(0.014, 0.068, 1.28, 6));
+  spireGeo.translate(0, 0.64, 0);
   const spireInst = new THREE.InstancedMesh(spireGeo, metalForkMat, SPIRE_COUNT);
   spireInst.name = 'lyriboris-harmonic-spires';
   spireInst.frustumCulled = false;
-  anatomyGroup.add(spireInst);
+  anatomyGroup.add(fork2Inst, fork3Inst, loopInst, spireInst);
 
-  // 3. Concentric expanding teal orbital resonance rings & bioluminescent mist ribbons
+  // 3. 18 Concentric multi-ring orbital resonance halos + 2 GLSL feathered mist ribbons
   const ringMat = track(
     new THREE.MeshBasicMaterial({
       color: 0x6cfdf0,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
@@ -313,6 +401,18 @@ export function createLyriborisModel(): LyriborisModelInstance {
     ring.name = `lyriboris-resonance-ring-${i}`;
     effectsGroup.add(ring);
     rings.push({ mesh: ring, uOffset: i / RING_COUNT, baseScale: 0.72 + (i % 4) * 0.35 });
+  }
+
+  const mistMat = track(createMistRibbonShaderMaterial());
+  for (const side of [-1, 1]) {
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 24; k++) {
+      const f = k / 24;
+      pts.push(new THREE.Vector3(-4.2 + f * 8.4, Math.sin(f * Math.PI * 2.5) * 0.48, side * 0.52));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tube = track(new THREE.TubeGeometry(curve, 64, 0.14, 6, false));
+    effectsGroup.add(new THREE.Mesh(tube, mistMat));
   }
 
   // Soft radial harmonic dust motes
@@ -331,11 +431,11 @@ export function createLyriborisModel(): LyriborisModelInstance {
   dustGeo.setAttribute('position', dustAttr);
   const dustMat = track(
     new THREE.PointsMaterial({
-      color: 0x7efdf2,
+      color: 0x86fdf4,
       map: softGlowTex,
-      size: 0.16,
+      size: 0.17,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.84,
       alphaTest: 0.02,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -345,15 +445,45 @@ export function createLyriborisModel(): LyriborisModelInstance {
   dustPoints.name = 'lyriboris-harmonic-dust';
   effectsGroup.add(dustPoints);
 
+  const placeDorsalArray = (inst: THREE.InstancedMesh, count: number, uOffset: number, scaleBias: number, t: number, motion: number, state: LyriborisAnimationState) => {
+    for (let i = 0; i < count; i++) {
+      const u = 0.03 + ((i + uOffset) / count) * 0.9;
+      sampleLyriborisSpine(u, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
+      sampleLyriborisSpine(Math.min(1, u + 0.01), t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _pNext);
+      _tangent.subVectors(_pNext, _p).normalize();
+      _side.crossVectors(_up, _tangent).normalize();
+      _normal.crossVectors(_tangent, _side).normalize();
+
+      const taper = 1.0 - u * 0.7;
+      const burst = Math.pow(Math.max(0, Math.sin(u * Math.PI * 3.0 - t * (2.6 + state.pitchNormalized * 2.5) * motion)), 3.0);
+      const vib =
+        Math.sin(t * (7.5 + state.pitchNormalized * 11.0) * motion - i * 0.72) *
+        (0.055 + state.resonanceIntensity * 0.18 + burst * 0.12);
+
+      _pos.copy(_p).addScaledVector(_normal, 0.14 * taper);
+      _basis.makeBasis(_tangent, _normal, _side);
+      _quat.setFromRotationMatrix(_basis);
+      _euler.set(vib, 0, vib * 0.55);
+      _extraQuat.setFromEuler(_euler);
+      _quat.multiply(_extraQuat);
+      _scale.setScalar(scaleBias * (0.8 + (i % 3) * 0.18) * taper * (1 + burst * state.resonanceIntensity * 0.18));
+      _mat4.compose(_pos, _quat, _scale);
+      inst.setMatrixAt(i, _mat4);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+  };
+
   const update = (_dt: number, state: LyriborisAnimationState): void => {
     const t = state.elapsed;
     const motion = state.reducedMotion ? 0.14 : 1.0;
 
     effectsGroup.visible = state.effectsEnabled;
-    ribbonTex.emissiveMap!.offset.y = -(t * (0.28 + state.resonanceIntensity * 0.65) * motion) % 1;
-    ribbonMat.emissiveIntensity = 0.68 + state.resonanceIntensity * 1.15;
-    metalForkMat.emissiveIntensity = 0.18 + state.resonanceIntensity * 0.45;
-    ringMat.opacity = 0.32 + state.resonanceIntensity * 0.48;
+    ribbonTex.emissiveMap!.offset.y = -(t * (0.3 + state.resonanceIntensity * 0.7) * motion) % 1;
+    ribbonMat.emissiveIntensity = 0.7 + state.resonanceIntensity * 1.15;
+    metalForkMat.emissiveIntensity = 0.2 + state.resonanceIntensity * 0.48;
+    ringMat.opacity = 0.34 + state.resonanceIntensity * 0.48;
+    mistMat.uniforms.uTime.value = t * motion;
+    mistMat.uniforms.uResonance.value = state.resonanceIntensity;
 
     for (let i = 0; i <= RIBBON_SEGMENTS; i++) {
       const u = i / RIBBON_SEGMENTS;
@@ -367,7 +497,7 @@ export function createLyriborisModel(): LyriborisModelInstance {
         _p,
       );
       sampleLyriborisSpine(
-        Math.min(1, u + 0.008),
+        Math.min(1, u + 0.006),
         t,
         state.resonanceIntensity,
         state.pitchNormalized,
@@ -379,18 +509,19 @@ export function createLyriborisModel(): LyriborisModelInstance {
       _side.crossVectors(_up, _tangent).normalize();
       _normal.crossVectors(_tangent, _side).normalize();
 
-      const taper = 1.05 - u * 0.8;
-      const rx = 0.46 * taper;
-      const ry = 0.14 * taper;
+      const taper = 1.08 - u * 0.78;
+      const rx = 0.62 * taper;
+      const ry = 0.22 * taper;
 
       for (let j = 0; j <= RIBBON_RADIAL; j++) {
         const theta = (j / RIBBON_RADIAL) * Math.PI * 2;
         const cos = Math.cos(theta);
         const sin = Math.sin(theta);
+        const keel = sin > 0.7 ? 1.18 : 1.0;
         _pos
           .copy(_p)
           .addScaledVector(_side, cos * rx)
-          .addScaledVector(_normal, sin * ry);
+          .addScaledVector(_normal, sin * ry * keel);
 
         const idx = i * (RIBBON_RADIAL + 1) + j;
         positions[idx * 3] = _pos.x;
@@ -410,48 +541,16 @@ export function createLyriborisModel(): LyriborisModelInstance {
     (ribbonGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (ribbonGeo.attributes.normal as THREE.BufferAttribute).needsUpdate = true;
 
-    // Prow crest follows u = 0
     sampleLyriborisSpine(0, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
     sampleLyriborisSpine(0.02, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _pNext);
     prowGroup.position.copy(_p);
     _tangent.subVectors(_pNext, _p).normalize();
     prowGroup.rotation.set(0, -Math.atan2(_tangent.z, _tangent.x), Math.asin(Math.max(-0.8, Math.min(0.8, _tangent.y))));
 
-    // Dorsal tuning forks & harmonic spires with traveling resonance vibration
-    for (let i = 0; i < FORK_COUNT; i++) {
-      const u = 0.03 + (i / FORK_COUNT) * 0.9;
-      sampleLyriborisSpine(u, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
-      sampleLyriborisSpine(Math.min(1, u + 0.01), t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _pNext);
-      _tangent.subVectors(_pNext, _p).normalize();
-      _side.crossVectors(_up, _tangent).normalize();
-      _normal.crossVectors(_tangent, _side).normalize();
-
-      const taper = 1.0 - u * 0.72;
-      const vib = Math.sin(t * (6.0 + state.pitchNormalized * 9.0) * motion - i * 0.65) * (0.04 + state.resonanceIntensity * 0.14);
-
-      _pos.copy(_p).addScaledVector(_normal, 0.11 * taper);
-      _basis.makeBasis(_tangent, _normal, _side);
-      _quat.setFromRotationMatrix(_basis);
-      _euler.set(vib, 0, vib * 0.5);
-      _extraQuat.setFromEuler(_euler);
-      _quat.multiply(_extraQuat);
-      _scale.setScalar((0.78 + (i % 3 === 0 ? 0.42 : 0.12)) * taper);
-      _mat4.compose(_pos, _quat, _scale);
-      forkInst.setMatrixAt(i, _mat4);
-
-      // Paired intermediate spire mast
-      const uS = u + 0.014;
-      sampleLyriborisSpine(uS, t, state.resonanceIntensity, state.pitchNormalized, state.refusing, state.reducedMotion, _p);
-      _pos.copy(_p).addScaledVector(_normal, 0.1 * taper);
-      _euler.set(-vib * 0.7, 0, 0);
-      _extraQuat.setFromEuler(_euler);
-      _quat.multiply(_extraQuat);
-      _scale.setScalar((0.52 + (i % 2) * 0.3) * taper);
-      _mat4.compose(_pos, _quat, _scale);
-      spireInst.setMatrixAt(i, _mat4);
-    }
-    forkInst.instanceMatrix.needsUpdate = true;
-    spireInst.instanceMatrix.needsUpdate = true;
+    placeDorsalArray(fork2Inst, FORK2_COUNT, 0.0, 1.24, t, motion, state);
+    placeDorsalArray(fork3Inst, FORK3_COUNT, 0.35, 1.22, t, motion, state);
+    placeDorsalArray(loopInst, LOOP_AERIAL_COUNT, 0.65, 1.18, t, motion, state);
+    placeDorsalArray(spireInst, SPIRE_COUNT, 0.5, 0.96, t, motion, state);
 
     if (state.effectsEnabled) {
       for (let i = 0; i < RING_COUNT; i++) {
@@ -465,7 +564,7 @@ export function createLyriborisModel(): LyriborisModelInstance {
         r.mesh.scale.setScalar(pulse);
       }
 
-      const activeDust = state.qualityTier === 'low' ? 90 : DUST_COUNT;
+      const activeDust = state.qualityTier === 'low' ? 110 : DUST_COUNT;
       dustGeo.setDrawRange(0, activeDust);
       for (let i = 0; i < activeDust; i++) {
         const bx = dustSeeds[i * 3];
