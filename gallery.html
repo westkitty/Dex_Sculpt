@@ -409,9 +409,10 @@ function startMenagerie3D(r,placeholder){
  bar.style.cssText='position:absolute;bottom:36px;left:10px;z-index:3;display:flex;gap:6px;flex-wrap:wrap;';
  const mkBtn=(txt)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.style.cssText='background:#0b151cd9;color:#eef3ef;border:1px solid #32424a;border-radius:6px;padding:5px 9px;font-size:11px;';return b;};
  const btnPlay=mkBtn('Pause');const btnFx=mkBtn('Effects: ON');const btnEnrich=mkBtn('Enrichment Preview');
- bar.append(btnPlay,btnFx,btnEnrich);
+ const btnLight=mkBtn('Light: Night');const btn34=mkBtn('3/4');const btnFront=mkBtn('Front');const btnSide=mkBtn('Side');const btnDetail=mkBtn('Detail');
+ bar.append(btnPlay,btnFx,btnEnrich,btnLight,btn34,btnFront,btnSide,btnDetail);
  $('largeViewer').appendChild(bar);
- let playing=true,fx=true;
+ let playing=true,fx=true,dayMode=false;
  btnPlay.addEventListener('click',()=>{playing=!playing;btnPlay.textContent=playing?'Pause':'Play';});
  btnFx.addEventListener('click',()=>{fx=!fx;preview.setEffectsEnabled(fx);btnFx.textContent=fx?'Effects: ON':'Effects: OFF';});
  btnEnrich.addEventListener('click',()=>{$('detailHint').textContent=preview.triggerEnrichment();});
@@ -420,6 +421,13 @@ function startMenagerie3D(r,placeholder){
  detailScene=new THREE.Scene();detailScene.background=new THREE.Color('#0c121a');detailScene.add(preview.root);addLights(detailScene);
  const camera=new THREE.PerspectiveCamera(36,1,.01,2000);
  const center=poseCamera(preview.root,camera,0.55);
+ const radius=camera.position.distanceTo(center);
+ const setCam=(az,el,scale=1)=>{const d=radius*scale;camera.position.set(center.x+Math.sin(az)*Math.cos(el)*d,center.y+Math.sin(el)*d,center.z+Math.cos(az)*Math.cos(el)*d);controls.target.copy(center);controls.update();};
+ btnLight.addEventListener('click',()=>{dayMode=!dayMode;detailScene.background=new THREE.Color(dayMode?'#89a4bc':'#0c121a');btnLight.textContent=dayMode?'Light: Day':'Light: Night';});
+ btn34.addEventListener('click',()=>setCam(0.55,0.22,1));
+ btnFront.addEventListener('click',()=>setCam(0,0.08,1));
+ btnSide.addEventListener('click',()=>setCam(Math.PI/2,0.08,1));
+ btnDetail.addEventListener('click',()=>setCam(0.35,0.2,0.55));
  const controls=new OrbitControls(camera,display);controls.target.copy(center);controls.enableDamping=true;controls.enablePan=true;controls.minDistance=1.5;controls.maxDistance=50;
  detailScene.userData.cleanup=()=>{controls.dispose();preview.dispose();};
  const updateSize=()=>{if(!detailRenderer)return;const box=$('largeViewer').getBoundingClientRect();detailRenderer.setSize(Math.max(200,box.width),Math.max(200,box.height),false);camera.aspect=box.width/Math.max(1,box.height);camera.updateProjectionMatrix();};
