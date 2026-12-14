@@ -62,9 +62,12 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import catalogData from './src/data/humanoidCatalog.json';
 import publicThumbnailManifest from './src/data/modelThumbnailManifest.json';
 import sourcesData from './src/data/humanoidSources.json';
+import menagerieCatalog from './src/data/drakkenMenagerieCatalog.json';
+import { createMenageriePreview } from './src/menagerie/menageriePreview.ts';
 
 const $ = (id) => document.getElementById(id);
-const all = catalogData.records ?? [];
+const menagerieRecords = menagerieCatalog.specimens ?? [];
+const all = [...menagerieRecords, ...(catalogData.records ?? [])];
 const publicThumbnails = publicThumbnailManifest.previews ?? {};
 const sourceById = new Map((sourcesData.sources ?? []).map(source => [source.id,source]));
 const byId = new Map(all.map(x=>[x.asset_id,x]));
@@ -99,14 +102,15 @@ canvas.height = 288;
 const loader = new GLTFLoader();
 const layout = { query:'',source:'',type:'',availability:'preview' };
 
-function cleanName(s){return (s||'').replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();}
-function typeLabel(type){return cleanName(type ?? 'Model');}
+function cleanName(s){if(s==='museum-of-me-drakken-menagerie')return 'Museum of Me — Drakken Menagerie';return (s||'').replace(/[-_]+/g,' ').replace(/\s+/g,' ').trim();}
+function typeLabel(type){if(type==='drakken_specimen')return 'Drakken Specimen';return cleanName(type ?? 'Model');}
 function previewFor(r){return driveIndex[r.asset_id] ?? null;}
-function publicThumbnailFor(r){const file=publicThumbnails[r.asset_id]?.filename;return file && /^[a-z0-9][a-z0-9_-]*__[a-z0-9_-]+__posZ\.png$/i.test(file)?'./model-thumbnails/'+encodeURIComponent(file):null;}
+function isMenagerieReady(r){return r.availability==='procedural-3d-ready' && Boolean(r.specimen_id);}
+function publicThumbnailFor(r){if(typeof r.thumbnail==='string' && /^\.\/menagerie-thumbnails\/[a-z0-9_-]+\.png$/i.test(r.thumbnail))return r.thumbnail;const file=publicThumbnails[r.asset_id]?.filename;return file && /^[a-z0-9][a-z0-9_-]*__[a-z0-9_-]+__posZ\.png$/i.test(file)?'./model-thumbnails/'+encodeURIComponent(file):null;}
 function isBridgeReady(r){return liveConnected && ready.has(r.asset_id);}
 function isReady(r){return isBridgeReady(r) || providedFiles.has(r.asset_id);}
 function updateAvailableCount(){ $('readyCount').textContent = new Set([...ready, ...providedFiles.keys()]).size.toLocaleString(); }
-function isPreviewable(r){return isReady(r) || Boolean(publicThumbnailFor(r)) || Boolean(previewFor(r));}
+function isPreviewable(r){return isReady(r) || isMenagerieReady(r) || Boolean(publicThumbnailFor(r)) || Boolean(previewFor(r));}
 function driveImageUrl(meta){return 'https://drive.google.com/thumbnail?id='+encodeURIComponent(meta.id)+'&sz=w420';}
 
 async function init(){
@@ -221,15 +225,15 @@ function appendBatch(){
   const card=document.createElement('button');
   card.type='button';card.className='model-card';card.dataset.assetId=r.asset_id;card.dataset.preview='pending';
   const image=document.createElement('div');image.className='thumb';
-  const badge=document.createElement('span');badge.className='thumb-tag';badge.textContent=isReady(r)?'LOCAL GLB':publicThumbnailFor(r)?'MODEL RENDER':previewFor(r)?'PRIVATE IMAGE':'CATALOGUED';
+  const badge=document.createElement('span');badge.className='thumb-tag';badge.textContent=isReady(r)?'LOCAL GLB':isMenagerieReady(r)?'3D PREVIEW':r.availability==='planned'?'PLANNED':publicThumbnailFor(r)?'MODEL RENDER':previewFor(r)?'PRIVATE IMAGE':'CATALOGUED';
   const symbol=document.createElement('span');symbol.className='thumb-symbol';symbol.textContent=r.asset_type==='animation_pack'?'◌':'◇';symbol.setAttribute('aria-hidden','true');
-  const wait=document.createElement('span');wait.className='thumb-wait';wait.textContent=isReady(r)?'Preparing preview…':publicThumbnailFor(r)?'Loading source render…':previewFor(r)?'Loading optional preview…':'No verified preview';
+  const wait=document.createElement('span');wait.className='thumb-wait';wait.textContent=isReady(r)||isMenagerieReady(r)?'Preparing preview…':r.availability==='planned'?'Planned (Phase 2/3)':publicThumbnailFor(r)?'Loading source render…':previewFor(r)?'Loading optional preview…':'No verified preview';
   image.append(badge,symbol,wait);
   const meta=document.createElement('div');meta.className='meta';
   const name=document.createElement('div');name.className='model-name';name.textContent=r.display_name;name.title=r.display_name;
   const source=document.createElement('div');source.className='model-source';source.textContent=cleanName(r.source_id);
   const bottom=document.createElement('div');bottom.className='meta-bottom';
-  const available=document.createElement('span');available.className=isReady(r)||publicThumbnailFor(r)?'available':'archived';available.textContent=isBridgeReady(r)?'Ready in editor':providedFiles.has(r.asset_id)?'Local 3D':publicThumbnailFor(r)?'Image preview':'Metadata only';
+  const available=document.createElement('span');available.className=isReady(r)||isMenagerieReady(r)||publicThumbnailFor(r)?'available':'archived';available.textContent=isBridgeReady(r)?'Ready in editor':providedFiles.has(r.asset_id)?'Local 3D':isMenagerieReady(r)?'Interactive 3D':r.availability==='planned'?'Planned':publicThumbnailFor(r)?'Image preview':'Metadata only';
   const kind=document.createElement('span');kind.className='kind';kind.textContent=typeLabel(r.asset_type);kind.title=typeLabel(r.asset_type);
   bottom.append(available,kind);meta.append(name,source,bottom);card.append(image,meta);
   card.addEventListener('click',()=>openDetail(r));fragment.append(card);
@@ -358,20 +362,34 @@ async function openDetail(r){
  $('detailTitle').textContent=r.display_name;
  $('copyId').textContent='Copy catalog ID';
  const properties=$('properties');properties.replaceChildren();
- addField(properties,'Collection',cleanName(r.source_id));addField(properties,'Asset type',typeLabel(r.asset_type));addField(properties,'Skeleton family',r.skeleton_family||'Not specified');addField(properties,'Joints / animations',`${r.joint_count??'Unknown'} / ${r.animation_count??'Unknown'}`);addField(properties,'License reference',r.license_id);if(r.license_id==='CC-BY-4.0')addField(properties,'Creator attribution','GDQuest — Mannequiny open 3D mannequin; CC BY 4.0.');addField(properties,'Catalogue ID',r.asset_id);
+ addField(properties,'Collection',cleanName(r.source_id));addField(properties,'Asset type',typeLabel(r.asset_type));
+ if(r.asset_type==='drakken_specimen'){
+  addField(properties,'Folio / Enclosure',`${r.folio_id} · ${r.enclosure_class}`);
+  addField(properties,'Field Guide alias',r.field_guide_alias || 'None (original)');
+  addField(properties,'Qualification',`${r.qualification_status} · ${r.owner_approval_status}`);
+  addField(properties,'Reference authority',r.reference_authority || 'S4 Folio');
+  if(r.procedural_source_sha256)addField(properties,'Source SHA-256',r.procedural_source_sha256.slice(0,16)+'…');
+ }else{
+  addField(properties,'Skeleton family',r.skeleton_family||'Not specified');addField(properties,'Joints / animations',`${r.joint_count??'Unknown'} / ${r.animation_count??'Unknown'}`);
+ }
+ addField(properties,'License reference',r.license_id);if(r.license_id==='CC-BY-4.0')addField(properties,'Creator attribution','GDQuest — Mannequiny open 3D mannequin; CC BY 4.0.');addField(properties,'Catalogue ID',r.asset_id);
  const isLocal=isReady(r);
- $('studioLink').hidden=false;
+ const isMenagerie3D=isMenagerieReady(r);
+ $('studioLink').hidden=r.asset_type==='drakken_specimen';
  $('studioLink').href='./?catalogAsset='+encodeURIComponent(r.asset_id);
  $('studioLink').textContent='Find in Studio Catalogue';
  const upstream=sourceById.get(r.source_id);
  $('sourceLink').hidden=!upstream?.official_url;
  if(upstream?.official_url)$('sourceLink').href=upstream.official_url;
- $('detailHint').textContent=isBridgeReady(r)?'The verified GLB can load directly into the local studio.':providedFiles.has(r.asset_id)?'This selected GLB can be previewed here. The studio opens to its catalogue record; use Import GLB there to edit the same local file.': 'Only the catalogue record is available. Open the studio to find it, then use Import GLB if you have the asset. No automatic model download occurs.';
+ $('detailHint').textContent=isMenagerie3D?(r.notes||'Interactive procedural Three.js specimen matched to Museum of Me Phase 1.'):r.availability==='planned'?(r.notes||'Planned for a later phase. No preview model built yet.'):isBridgeReady(r)?'The verified GLB can load directly into the local studio.':providedFiles.has(r.asset_id)?'This selected GLB can be previewed here. The studio opens to its catalogue record; use Import GLB there to edit the same local file.': 'Only the catalogue record is available. Open the studio to find it, then use Import GLB if you have the asset. No automatic model download occurs.';
  $('detailDialog').showModal();
  $('largeViewer').replaceChildren();
- const caption=document.createElement('div');caption.className='viewerlabel';caption.textContent=isLocal?'Drag to rotate · scroll to zoom':publicThumbnailFor(r)?'Static front-view render · import the matching GLB for 3D':'Optional preview (when available)';
+ const caption=document.createElement('div');caption.className='viewerlabel';caption.textContent=isMenagerie3D?'Drag to rotate · scroll to zoom · Live Phase 1 specimen':isLocal?'Drag to rotate · scroll to zoom':publicThumbnailFor(r)?'Static front-view render · import the matching GLB for 3D':'Optional preview (when available)';
  $('largeViewer').appendChild(caption);
- if(isLocal && r.asset_type!=='animation_pack'){
+ if(isMenagerie3D){
+  const p=document.createElement('p');p.textContent='Initializing interactive 3D specimen…';$('largeViewer').appendChild(p);
+  try{startMenagerie3D(r,p);}catch(err){p.textContent='3D specimen preview failed: '+(err?.message||err);}
+ }else if(isLocal && r.asset_type!=='animation_pack'){
   const p=document.createElement('p');p.textContent='Loading verified 3D model…';$('largeViewer').appendChild(p);
   try{await startDetail3D(r,p);}catch{p.textContent='3D preview not available for this asset.';const previous=memoryThumbs.get(dbKey(r))??await dbGet(r);if(previous){const img=new Image();img.src=previous;img.alt=r.display_name;p.replaceWith(img);}}
  }else if(publicThumbnailFor(r)){
@@ -379,6 +397,36 @@ async function openDetail(r){
  }else if(previewFor(r)){
   const img=new Image();img.alt='Private visual QA for '+r.display_name;img.src=driveImageUrl(previewFor(r));img.onerror=()=>{const p=document.createElement('p');p.textContent='Your browser could not display this private Drive image. Use “View original preview source”.';img.replaceWith(p);};$('largeViewer').appendChild(img);
  }else{const p=document.createElement('p');p.textContent='There is no verified thumbnail for this model yet.';$('largeViewer').appendChild(p);}
+}
+function startMenagerie3D(r,placeholder){
+ const preview=createMenageriePreview(r.specimen_id);
+ if(!preview)throw new Error('Unknown Menagerie specimen');
+ const display=document.createElement('canvas');
+ display.setAttribute('aria-label','Interactive Drakken specimen 3D viewer');
+ display.style.width='100%';display.style.height='100%';
+ placeholder.replaceWith(display);
+ const bar=document.createElement('div');
+ bar.style.cssText='position:absolute;bottom:36px;left:10px;z-index:3;display:flex;gap:6px;flex-wrap:wrap;';
+ const mkBtn=(txt)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;b.style.cssText='background:#0b151cd9;color:#eef3ef;border:1px solid #32424a;border-radius:6px;padding:5px 9px;font-size:11px;';return b;};
+ const btnPlay=mkBtn('Pause');const btnFx=mkBtn('Effects: ON');const btnEnrich=mkBtn('Enrichment Preview');
+ bar.append(btnPlay,btnFx,btnEnrich);
+ $('largeViewer').appendChild(bar);
+ let playing=true,fx=true;
+ btnPlay.addEventListener('click',()=>{playing=!playing;btnPlay.textContent=playing?'Pause':'Play';});
+ btnFx.addEventListener('click',()=>{fx=!fx;preview.setEffectsEnabled(fx);btnFx.textContent=fx?'Effects: ON':'Effects: OFF';});
+ btnEnrich.addEventListener('click',()=>{$('detailHint').textContent=preview.triggerEnrichment();});
+ detailRenderer=new THREE.WebGLRenderer({canvas:display,antialias:true,alpha:false});
+ detailRenderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));
+ detailScene=new THREE.Scene();detailScene.background=new THREE.Color('#0c121a');detailScene.add(preview.root);addLights(detailScene);
+ const camera=new THREE.PerspectiveCamera(36,1,.01,2000);
+ const center=poseCamera(preview.root,camera,0.55);
+ const controls=new OrbitControls(camera,display);controls.target.copy(center);controls.enableDamping=true;controls.enablePan=true;controls.minDistance=1.5;controls.maxDistance=50;
+ detailScene.userData.cleanup=()=>{controls.dispose();preview.dispose();};
+ const updateSize=()=>{if(!detailRenderer)return;const box=$('largeViewer').getBoundingClientRect();detailRenderer.setSize(Math.max(200,box.width),Math.max(200,box.height),false);camera.aspect=box.width/Math.max(1,box.height);camera.updateProjectionMatrix();};
+ detailResize=new ResizeObserver(updateSize);detailResize.observe($('largeViewer'));updateSize();
+ let last=performance.now();
+ const animate=(now)=>{if(!detailRenderer||!$('detailDialog').open)return;const dt=Math.min(0.05,(now-last)/1000);last=now;if(playing)preview.update(dt);controls.update();detailRenderer.render(detailScene,camera);detailAnimation=requestAnimationFrame(animate);};
+ detailAnimation=requestAnimationFrame(animate);
 }
 async function startDetail3D(r,placeholder){
  const gltf=await getModel(r);
