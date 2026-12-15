@@ -184,7 +184,7 @@
       "qualification_status": "TECHNICALLY_VERIFIED",
       "owner_approval_status": "PENDING_OWNER",
       "procedural_source": "src/menagerie/SkymournModel.ts",
-      "procedural_source_sha256": "9e941b8197ef9dea68a0a105996fa1d3a4eb409bb7ca0e7017bd70e6a33d736a",
+      "procedural_source_sha256": "d0c07317d4fa0858e79a6b27cf0daae389d545dae16da71eba97b5f2e9283e13",
       "thumbnail": "./menagerie-thumbnails/drk-014-skymourn.png",
       "reference_authority": "Controlling Owner Screenshots (skymourn-owner-01..04.webp) + S4 Folio drk-014",
       "notes": "Phase 1 pilot. Byte-identical procedural Three.js model shared with Museum of Me (?menagerie=1 / ?menagerie=chamber)."
